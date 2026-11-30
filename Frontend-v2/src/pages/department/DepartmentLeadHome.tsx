@@ -123,7 +123,7 @@ export default function DepartmentLeadDashboard() {
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle className="text-sm">Breached &amp; due soon</CardTitle>
             <Link
-              to="/department-lead/tickets"
+              to="/department-lead/ticket-queue"
               className="text-xs font-medium text-indigo-600 hover:underline"
             >
               View all →
