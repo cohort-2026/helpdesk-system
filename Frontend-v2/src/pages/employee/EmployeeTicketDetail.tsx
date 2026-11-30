@@ -20,12 +20,12 @@ import Timeline from "#components/Timeline";
 import Composer from "#components/Composer";
 import DetailsCard from "#components/DetailsCard";
 import ChangeCard from "#components/ChangeCard";
-import ResolvedCard from "#components/ResolvedCard";
 import GreenCard from "#components/GreenCard";
 import RatingCard from "#components/RatingCard";
 import { useAuth } from "#context/AuthContext";
 import * as ticketService from "../../services/ticketService";
-import type { Ticket as ApiTicket, TicketComment } from "../../types/ticket.types";
+import type { Ticket as ApiTicket, TicketComment, TicketFeedback } from "../../types/ticket.types";
+import ResolvedCard from "../../components/ResolvedCard";
 
 const RESOLVE_WINDOW_DAYS = 5;
 
@@ -78,8 +78,11 @@ export default function EmployeeTicketDetail({
   const [apiTicket, setApiTicket] = useState<ApiTicket | null>(null);
   const [comments, setComments] = useState<TicketComment[]>([]);
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const [showRating, setShowRating] = useState(false);
   const [rating, setRating] = useState<number | null>(null);
+  const [feedbackMessage, setFeedbackMessage] = useState("");
+  const [savedFeedback, setSavedFeedback] = useState<TicketFeedback | null>(null);
+  const [savingFeedback, setSavingFeedback] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [optimisticEvents, setOptimisticEvents] = useState<any[]>([]);
 
   // Current logged in user representation
@@ -104,17 +107,16 @@ export default function EmployeeTicketDetail({
     try {
       setLoading(true);
       setError(null);
-      const [ticketData, commentList, feedbackData] = await Promise.all([
+      const [ticketData, commentList] = await Promise.all([
         ticketService.fetchTicketById(ticketIdNum),
         ticketService.fetchTicketComments(ticketIdNum).catch(() => []),
-        ticketService.fetchTicketFeedback(ticketIdNum).catch(() => null),
       ]);
       setApiTicket(ticketData);
       setComments(commentList);
-      if (feedbackData?.rating) {
-        setRating(feedbackData.rating);
-        setShowRating(true);
-      }
+      const feedback = ticketData.feedback ?? null;
+      setSavedFeedback(feedback);
+      setRating(feedback?.rating ?? null);
+      setFeedbackMessage(feedback?.comment ?? "");
     } catch (err) {
       console.error("Failed to load ticket:", err);
       setError(err instanceof Error ? err.message : "Failed to load ticket details");
@@ -345,7 +347,6 @@ export default function EmployeeTicketDetail({
           ],
         },
       ]);
-      setShowRating(true);
       loadTicket();
     } catch (err) {
       console.error("Failed to close ticket:", err);
@@ -375,13 +376,32 @@ export default function EmployeeTicketDetail({
     }
   };
 
-  const rate = async (n: number) => {
+  const rate = (n: number) => {
+    if (savedFeedback) return;
     setRating(n);
-    if (!ticketIdNum) return;
+    setFeedbackError(null);
+  };
+
+  const submitRating = async () => {
+    if (!ticketIdNum || rating === null || !feedbackMessage.trim() || savedFeedback) return;
+
+    setSavingFeedback(true);
+    setFeedbackError(null);
     try {
-      await ticketService.submitTicketFeedback(ticketIdNum, n);
-    } catch (err) {
-      console.error("Failed to submit feedback:", err);
+      const feedback = await ticketService.submitTicketFeedback(
+        ticketIdNum,
+        rating,
+        feedbackMessage.trim(),
+      );
+      setSavedFeedback(feedback);
+      setRating(feedback.rating);
+      setFeedbackMessage(feedback.comment ?? "");
+    } catch (submitError: unknown) {
+      const message = submitError instanceof Error ? submitError.message : "Failed to submit feedback.";
+      setFeedbackError(message);
+      console.error("Failed to submit feedback:", submitError);
+    } finally {
+      setSavingFeedback(false);
     }
   };
 
@@ -463,8 +483,20 @@ export default function EmployeeTicketDetail({
               />
             )}
 
-            {(status === "closed" || showRating) && (
-              <RatingCard rating={rating} onRate={rate} />
+            {(status === "resolved" || status === "closed") && (
+              <RatingCard
+                rating={rating}
+                comment={feedbackMessage}
+                saved={!!savedFeedback}
+                submitting={savingFeedback}
+                error={feedbackError}
+                onRate={rate}
+                onCommentChange={(message) => {
+                  setFeedbackMessage(message);
+                  setFeedbackError(null);
+                }}
+                onSubmit={submitRating}
+              />
             )}
           </aside>
         </div>
