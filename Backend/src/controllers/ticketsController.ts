@@ -11,6 +11,20 @@ import {
   TicketFilters
 } from "../types/ticket.types";
 
+const parsePositiveInteger = (value: unknown): number | null => {
+  if (typeof value !== "string" && typeof value !== "number") {
+    return null;
+  }
+
+  const normalized = String(value).trim();
+  if (!/^\d+$/.test(normalized)) {
+    return null;
+  }
+
+  const parsed = Number(normalized);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 // Helper for normalizing status strings case-insensitively
 const normalizeStatus = (val?: string): TicketStatus | null => {
   if (!val) return null;
@@ -275,6 +289,17 @@ export const fetchTickets = async (req: Request, res: Response) => {
   const canSeeDeleted = ["System Admin", "Platform Admin"].includes(user.role);
   const include_deleted = canSeeDeleted && includeDeletedParam;
 
+  if (["Agent", "Department Lead"].includes(user.role)) {
+    const userDepartmentId = parsePositiveInteger(user.department_id);
+    if (userDepartmentId === null) {
+      return res.status(403).json({ message: "Your account is not assigned to a department." });
+    }
+    if (parsedDeptId !== null && parsedDeptId !== userDepartmentId) {
+      return res.status(403).json({ message: "You can only view tickets in your own department." });
+    }
+    parsedDeptId = userDepartmentId;
+  }
+
   const filters: TicketFilters = {
     page,
     limit,
@@ -303,6 +328,55 @@ export const fetchTickets = async (req: Request, res: Response) => {
   }
 };
 
+// PATCH /api/tickets/:id/reroute
+export const rerouteTicket = async (req: Request, res: Response) => {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ message: "Not authenticated" });
+  }
+
+  if (!["Agent", "Department Lead"].includes(user.role)) {
+    return res.status(403).json({ message: "Only agents and department leads can reroute tickets." });
+  }
+
+  const ticketId = parsePositiveInteger(req.params.id);
+  const departmentId = parsePositiveInteger(req.body.department_id);
+  const categoryId = parsePositiveInteger(req.body.category_id);
+  const reason = req.body.reason;
+
+  if (ticketId === null) {
+    return res.status(400).json({ message: "Invalid ticket ID. Must be a positive integer." });
+  }
+  if (departmentId === null) {
+    return res.status(400).json({ message: "department_id is required and must be a positive integer." });
+  }
+  if (categoryId === null) {
+    return res.status(400).json({ message: "category_id is required and must be a positive integer." });
+  }
+  if (typeof reason !== "string" || reason.trim().length === 0 || reason.trim().length > 4000) {
+    return res.status(400).json({ message: "A reroute reason between 1 and 4000 characters is required." });
+  }
+
+  try {
+    const result = await ticketService.rerouteTicket(
+      ticketId,
+      user,
+      departmentId,
+      categoryId,
+      reason.trim()
+    );
+    if (!result.success) {
+      return res.status(result.statusCode).json({ message: result.message });
+    }
+
+    return res.status(result.statusCode).json({
+      message: result.message,
+      ticket: result.ticket
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
 
 export const getTicketById = async (req: Request, res: Response) => {
   const user = req.user;
