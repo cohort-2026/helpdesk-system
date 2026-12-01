@@ -256,13 +256,8 @@ export default function TeamWorkload() {
                 &apos;s tickets to {firstName(quietest.name)}.
               </p>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              nativeButton={false}
-              render={<Link to="/department-lead/ticket-queue" />}
-            >
-              Rebalance
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/department-lead/ticket-queue">Rebalance</Link>
             </Button>
           </CardContent>
         </Card>
