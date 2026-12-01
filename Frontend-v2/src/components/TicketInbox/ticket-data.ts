@@ -5,6 +5,8 @@ export type Status = "Open" | "Waiting on employee" | "Pending approval" | "Reso
 
 export type Ticket = {
   id: string
+  departmentId?: number | null
+  department?: string
   title: string
   requester: string
   initials: string

@@ -343,6 +343,7 @@ export const rerouteTicket = async (req: Request, res: Response) => {
   const departmentId = parsePositiveInteger(req.body.department_id);
   const categoryId = parsePositiveInteger(req.body.category_id);
   const reason = req.body.reason;
+  const publicMessage = req.body.public_message;
 
   if (ticketId === null) {
     return res.status(400).json({ message: "Invalid ticket ID. Must be a positive integer." });
@@ -356,6 +357,14 @@ export const rerouteTicket = async (req: Request, res: Response) => {
   if (typeof reason !== "string" || reason.trim().length === 0 || reason.trim().length > 4000) {
     return res.status(400).json({ message: "A reroute reason between 1 and 4000 characters is required." });
   }
+  if (
+    publicMessage !== undefined &&
+    (typeof publicMessage !== "string" ||
+      publicMessage.trim().length === 0 ||
+      publicMessage.trim().length > 4000)
+  ) {
+    return res.status(400).json({ message: "public_message must contain between 1 and 4000 characters." });
+  }
 
   try {
     const result = await ticketService.rerouteTicket(
@@ -363,7 +372,8 @@ export const rerouteTicket = async (req: Request, res: Response) => {
       user,
       departmentId,
       categoryId,
-      reason.trim()
+      reason.trim(),
+      typeof publicMessage === "string" ? publicMessage.trim() : undefined
     );
     if (!result.success) {
       return res.status(result.statusCode).json({ message: result.message });

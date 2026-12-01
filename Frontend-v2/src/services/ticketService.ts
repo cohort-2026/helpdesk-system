@@ -10,6 +10,7 @@ import type {
   TicketFeedback,
   AgentUser,
 } from "../types/ticket.types";
+import type { Category } from "./categoryService";
 
 const API = `${import.meta.env.VITE_API_URL}/api`;
 
@@ -17,6 +18,19 @@ const api = axios.create({
   baseURL: API,
   withCredentials: true,
 });
+
+export interface TicketMoveDepartment {
+  department_id: number;
+  department_name: string;
+}
+
+export interface TicketMovePayload {
+  ticketId: string | number;
+  departmentId: number;
+  categoryId: number;
+  reason: string;
+  message: string;
+}
 
 /**
  * Extracts a user-friendly error message from an API error response.
@@ -318,5 +332,60 @@ export const fetchAgents = async (departmentId?: number): Promise<AgentUser[]> =
     return response.data.agents || [];
   } catch (error) {
     throw new Error(extractErrorMessage(error));
+  }
+};
+
+export const fetchTicketMoveOptions = async (): Promise<{
+  departments: TicketMoveDepartment[];
+  categories: Category[];
+}> => {
+  try {
+    const [departmentsResponse, categoriesResponse] = await Promise.all([
+      api.get<{ departments: TicketMoveDepartment[] }>("/departments", {
+        params: { status: "active", limit: 100 },
+      }),
+      api.get<{ categories: Category[] }>("/categories", {
+        params: { status: "active" },
+      }),
+    ]);
+
+    return {
+      departments: departmentsResponse.data.departments,
+      categories: categoriesResponse.data.categories,
+    };
+  } catch (error) {
+    throw new Error(extractErrorMessage(error), { cause: error });
+  }
+};
+
+/**
+ * Reroute a ticket to an active department and one of its categories.
+ * PATCH /api/tickets/:id/reroute
+ */
+export const rerouteTicket = async ({
+  ticketId,
+  departmentId,
+  categoryId,
+  reason,
+  message,
+}: TicketMovePayload): Promise<Ticket> => {
+  const numericTicketId = Number(String(ticketId).replace(/^HD-/i, ""));
+  if (!Number.isSafeInteger(numericTicketId) || numericTicketId <= 0) {
+    throw new Error("Invalid ticket ID.");
+  }
+
+  try {
+    const response = await api.patch<TicketApiResponse>(
+      `/tickets/${numericTicketId}/reroute`,
+      {
+        department_id: departmentId,
+        category_id: categoryId,
+        reason,
+        public_message: message,
+      }
+    );
+    return response.data.ticket;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error), { cause: error });
   }
 };

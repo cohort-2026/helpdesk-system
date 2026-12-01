@@ -368,7 +368,8 @@ export const rerouteTicket = async (
   currentUser: User,
   departmentId: number,
   categoryId: number,
-  reason: string
+  reason: string,
+  publicMessageInput?: string
 ): Promise<RerouteTicketResult> => {
   if (!["Agent", "Department Lead"].includes(currentUser.role)) {
     return {
@@ -461,7 +462,7 @@ export const rerouteTicket = async (
     const internalNote =
       `Ticket rerouted from ${sourceDepartmentName} to ${destinationDepartmentName}. ` +
       `Reason: ${trimmedReason}`;
-    const publicMessage =
+    const publicMessage = publicMessageInput?.trim() ||
       `Your ticket has been rerouted to ${destinationDepartmentName} so the correct team can assist. ` +
       `Reason: ${trimmedReason}`;
 

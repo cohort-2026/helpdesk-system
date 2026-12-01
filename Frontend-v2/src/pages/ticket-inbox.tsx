@@ -60,6 +60,8 @@ function toUiTicket(t: ApiTicket): Ticket {
 
   return {
     id:            `HD-${t.ticket_id}`,
+    departmentId:  t.ticket_department_id,
+    department:    t.department_name ?? "",
     title:         t.title,
     requester:     name,
     initials,
@@ -320,6 +322,15 @@ export default function TicketInbox() {
     [activeTicket, apiTicketId, agentName, agentInitials, setStatus],
   )
 
+  const moveTicket = useCallback(
+    async (payload: ticketService.TicketMovePayload) => {
+      await ticketService.rerouteTicket(payload)
+      await refetch()
+      setSingleTicket(null)
+    },
+    [refetch],
+  )
+
   /* ---- Render ---- */
   const myOpenCount = uiTickets.filter((t) => t.status !== "Resolved").length
 
@@ -343,6 +354,7 @@ export default function TicketInbox() {
             agentInitials={agentInitials}
             onSetStatus={setStatus}
             onSend={sendMessage}
+            onMove={moveTicket}
           />
           <TicketPropertiesPane
             ticket={activeTicket}
