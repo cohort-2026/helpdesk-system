@@ -1,6 +1,5 @@
-import { Button } from "./ui/button";
-import GreenCard from "./GreenCard";
-import { firstName } from "./TicketInbox/ticket-data";
+import { Button } from "#components/ui/button";
+import { Card as GreenCard, CardContent } from "#components/ui/card";
 
 function ResolvedCard({ agent, daysLeft, onFixed, onStillBroken }) {
   return (

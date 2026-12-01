@@ -235,13 +235,17 @@ export default function TicketDetails() {
       showToast("Please select a rating between 1 and 5 stars.", "error");
       return;
     }
+    if (!feedbackComment.trim()) {
+      showToast("Please add a message with your rating.", "error");
+      return;
+    }
 
     setSubmittingFeedback(true);
     try {
       const submitted = await submitTicketFeedback(
         ticket.ticket_id,
         starRating,
-        feedbackComment.trim() || undefined,
+        feedbackComment.trim(),
       );
       setFeedback(submitted);
       showToast("Thank you! Feedback submitted successfully.");
@@ -779,6 +783,8 @@ export default function TicketDetails() {
                   rows={3}
                   value={feedbackComment}
                   onChange={(e) => setFeedbackComment(e.target.value)}
+                  required
+                  maxLength={5000}
                   placeholder="Tell us what went well or how we can improve..."
                   className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
                 />
@@ -786,7 +792,7 @@ export default function TicketDetails() {
 
               <button
                 type="submit"
-                disabled={submittingFeedback || starRating === 0}
+                disabled={submittingFeedback || starRating === 0 || !feedbackComment.trim()}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-md shadow transition disabled:opacity-50"
               >
                 {submittingFeedback
