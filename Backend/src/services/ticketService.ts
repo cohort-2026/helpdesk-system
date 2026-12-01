@@ -43,6 +43,24 @@ const TICKET_SELECT_FIELDS = `
   asg_u.email AS assignee_email
 `;
 
+const TICKET_LIST_SELECT_FIELDS = `${TICKET_SELECT_FIELDS},
+  (
+    SELECT jsonb_build_object(
+      'feedback_id', fb.feedback_id,
+      'ticket_id', fb.ticket_id,
+      'user_id', fb.user_id,
+      'rating', fb.rating,
+      'comment', fb.comment,
+      'created_at', fb.created_at,
+      'updated_at', fb.updated_at,
+      'user_name', TRIM(CONCAT(fb_user.name, ' ', fb_user.surname)),
+      'user_email', fb_user.email
+    )
+    FROM ticket_feedback fb
+    LEFT JOIN users fb_user ON fb.user_id = fb_user.user_id
+    WHERE fb.ticket_id = t.ticket_id
+  ) AS feedback`;
+
 const TICKET_JOINS = `
   LEFT JOIN department d ON t.ticket_department_id = d.department_id
   LEFT JOIN category c ON t.ticket_category_id = c.category_id
@@ -205,7 +223,7 @@ export const getTickets = async (
   // Data query with pagination
   const offset = (page - 1) * limit;
   const dataQuery = `
-    SELECT ${TICKET_SELECT_FIELDS}
+    SELECT ${TICKET_LIST_SELECT_FIELDS}
     FROM ticket t
     ${TICKET_JOINS}
     ${whereClause}
@@ -1084,7 +1102,7 @@ export const submitTicketFeedback = async (
   ticketId: number,
   currentUser: User,
   rating: number,
-  comment?: string | null
+  comment: string
 ): Promise<{ success: boolean; statusCode: number; message: string; feedback?: TicketFeedback }> => {
   const ticketRes = await pool.query(
     "SELECT ticket_id, requester_id, ticket_status, title FROM ticket WHERE ticket_id = $1 AND deleted_at IS NULL",
@@ -1125,7 +1143,13 @@ export const submitTicketFeedback = async (
     };
   }
 
-  const trimmedComment = comment !== undefined && comment !== null ? String(comment).trim() : null;
+  const trimmedComment = comment.trim();
+  if (!trimmedComment) {
+    return { success: false, statusCode: 400, message: "Feedback message is required." };
+  }
+  if (trimmedComment.length > 5000) {
+    return { success: false, statusCode: 400, message: "Feedback message cannot exceed 5000 characters." };
+  }
 
   const result = await pool.query(
     `INSERT INTO ticket_feedback (ticket_id, user_id, rating, comment, created_at, updated_at)

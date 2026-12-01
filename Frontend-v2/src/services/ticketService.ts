@@ -219,7 +219,7 @@ export const deleteComment = async (commentId: number): Promise<void> => {
 export const submitTicketFeedback = async (
   ticketId: number,
   rating: number,
-  comment?: string
+  comment: string
 ): Promise<TicketFeedback> => {
   try {
     const response = await api.post<{ message: string; feedback: TicketFeedback }>(
