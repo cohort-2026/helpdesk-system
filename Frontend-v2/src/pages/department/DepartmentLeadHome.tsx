@@ -133,18 +133,13 @@ export default function DepartmentLeadDashboard() {
             <Table>
               <TableBody>
                 {urgentTickets.map((t) => (
-                  <TableRow key={t.id} className="cursor-pointer">
+                  <TableRow key={t.id}>
                     <TableCell className="w-20 font-mono text-xs text-muted-foreground">
                       {t.id}
                     </TableCell>
                     <TableCell>
-                      {/* The whole row opens the ticket */}
-                      <Link
-                        to={`/department-lead/tickets/${t.id}`}
-                        className="text-sm hover:underline"
-                      >
-                        {t.title}
-                      </Link>
+                      {/* Plain text now, not clickable */}
+                      <span className="text-sm">{t.title}</span>
                     </TableCell>
                     <TableCell className="w-24 text-xs">
                       {t.assignee ? (
