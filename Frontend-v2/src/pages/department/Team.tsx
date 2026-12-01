@@ -131,11 +131,6 @@ export default function TeamWorkload() {
           </p>
         </div>
 
-        {/* Does nothing yet - we will wire it up next */}
-        <Button variant="outline" size="sm">
-          <Plus className="mr-1 size-4" />
-          Add member
-        </Button>
       </div>
 
       {/* Four number tiles */}
