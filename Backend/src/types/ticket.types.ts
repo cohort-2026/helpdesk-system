@@ -35,6 +35,7 @@ export interface Ticket {
   assignee_email?: string | null;
   step?: number;
   extra_fields?: Record<string, any>;
+  feedback?: TicketFeedback | null;
 }
 
 export interface TicketComment {

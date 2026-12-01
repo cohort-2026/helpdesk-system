@@ -1,4 +1,4 @@
-import { Bell, Home, Inbox, LogOut, Search, User } from "lucide-react"
+import { Bell, CheckCircle2, Home, Inbox, LogOut, Search, User } from "lucide-react"
 import { Link, useNavigate } from "react-router"
 import { Avatar, AvatarFallback } from "#components/ui/avatar"
 import { Input } from "#components/ui/input"
@@ -32,6 +32,7 @@ export function AgentSidebar({
     { title: "Home",        href: "/agent",              icon: Home,  count: undefined },
     { title: "My open",     href: "/agent/open",          icon: Inbox, count: myOpenCount },
     { title: "Unassigned",  href: "/agent/ticket-queue",  icon: User,  count: unassignedCount },
+    { title: "Resolved by me", href: "/agent/resolved-by-me", icon: CheckCircle2, count: undefined },
   ]
 
   return (

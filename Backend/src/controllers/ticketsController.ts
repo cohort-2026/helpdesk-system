@@ -766,9 +766,15 @@ export const submitFeedback = async (req: Request, res: Response) => {
   }
 
   const feedbackComment = comment !== undefined ? comment : feedback;
+  if (typeof feedbackComment !== "string" || feedbackComment.trim().length === 0) {
+    return res.status(400).json({ message: "Feedback message is required." });
+  }
+  if (feedbackComment.trim().length > 5000) {
+    return res.status(400).json({ message: "Feedback message cannot exceed 5000 characters." });
+  }
 
   try {
-    const result = await ticketService.submitTicketFeedback(ticketId, user, ratingNum, feedbackComment);
+    const result = await ticketService.submitTicketFeedback(ticketId, user, ratingNum, feedbackComment.trim());
     if (!result.success) {
       return res.status(result.statusCode).json({ message: result.message });
     }
