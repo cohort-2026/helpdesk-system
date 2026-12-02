@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react"
 import { useNavigate, Link } from "react-router"
+import { Zap } from "lucide-react"
 import { Button } from "#components/ui/button"
 import { Card, CardContent } from "#components/ui/card"
 import { Table, TableBody, TableCell, TableRow } from "#components/ui/table"
@@ -64,6 +65,7 @@ function ageText(dateStr: string): string {
 export default function AgentHome() {
   const { user } = useAuth()
   const [claimingId, setClaimingId] = useState<number | null>(null)
+  const [claimError, setClaimError] = useState<string | null>(null)
   const navigate = useNavigate()
 
   const userId       = user?.id || user?.user_id || ""
@@ -181,19 +183,30 @@ export default function AgentHome() {
   const handleClaim = useCallback(
     async (ticketId: number) => {
       setClaimingId(ticketId)
+      setClaimError(null)
       try {
         await claimTicket(ticketId)
         refetchMy()
         navigate(`/agent/tickets/${ticketId}`)
       } catch (err: unknown) {
         const error = err as Error & { statusCode?: number }
-        if (error.statusCode === 409) refetchDept()
+        if (error.statusCode === 409) {
+          await refetchDept()
+          setClaimError("Another agent claimed that ticket. The queue has been refreshed.")
+        } else {
+          setClaimError(error.message || "Failed to claim the next ticket.")
+        }
       } finally {
         setClaimingId(null)
       }
     },
     [claimTicket, navigate, refetchMy, refetchDept],
   )
+
+  const claimNext = () => {
+    const nextTicket = unassigned[0]
+    if (nextTicket) void handleClaim(nextTicket.ticket_id)
+  }
 
   /* ---- Greeting & date ---- */
   const now     = new Date()
@@ -227,10 +240,20 @@ export default function AgentHome() {
             <p className="text-xs text-slate-500">
               {dateText} · {department}
             </p>
+            {claimError && (
+              <p role="alert" className="mt-1 text-[11px] text-red-600">
+                {claimError}
+              </p>
+            )}
           </div>
-          <kbd className="rounded border bg-white px-1.5 text-[10px] text-slate-500">
-            C
-          </kbd>
+          <Button
+            onClick={claimNext}
+            disabled={deptLoading || claimingId !== null || unassigned.length === 0}
+            className="h-7 gap-1.5 rounded-md bg-indigo-600 px-3 text-xs text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <Zap className="size-3" />
+            Claim next
+          </Button>
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
