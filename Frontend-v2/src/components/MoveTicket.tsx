@@ -85,6 +85,9 @@ function MoveForm({
   const choices = categories.filter(
     (category) => String(category.category_department_id) === departmentId
   );
+  const selectedCategory = choices.find(
+    (category) => String(category.category_id) === categoryId
+  );
 
   const errors = {
     department: !departmentId && "Choose a department",
@@ -158,7 +161,9 @@ function MoveForm({
               aria-invalid={submitted && !!errors.department}
               className="h-9 w-full text-xs"
             >
-              <SelectValue placeholder="Choose department" />
+              <SelectValue placeholder="Choose department">
+                {selectedDepartment?.department_name}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {targets.map((department) => (
@@ -192,7 +197,9 @@ function MoveForm({
               aria-invalid={submitted && !!errors.category}
               className="h-9 w-full text-xs"
             >
-              <SelectValue placeholder={departmentId ? "Choose category" : "Pick a department first"} />
+              <SelectValue placeholder={departmentId ? "Choose category" : "Pick a department first"}>
+                {selectedCategory?.category_name}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {choices.map((category) => (
