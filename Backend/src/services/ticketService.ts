@@ -374,6 +374,182 @@ export const updateTicket = async (
   return getTicketById(ticketId);
 };
 
+export interface RerouteTicketResult {
+  success: boolean;
+  statusCode: number;
+  message: string;
+  ticket?: Ticket;
+}
+
+export const rerouteTicket = async (
+  ticketId: number,
+  currentUser: User,
+  departmentId: number,
+  categoryId: number,
+  reason: string,
+  publicMessageInput?: string
+): Promise<RerouteTicketResult> => {
+  if (!["Agent", "Department Lead"].includes(currentUser.role)) {
+    return {
+      success: false,
+      statusCode: 403,
+      message: "Only agents and department leads can reroute tickets."
+    };
+  }
+
+  const trimmedReason = reason.trim();
+  if (!trimmedReason || trimmedReason.length > 4000) {
+    return {
+      success: false,
+      statusCode: 400,
+      message: "A reroute reason between 1 and 4000 characters is required."
+    };
+  }
+
+  const client = await pool.connect();
+  let transactionStarted = false;
+  let transactionFinished = false;
+
+  const fail = async (statusCode: number, message: string): Promise<RerouteTicketResult> => {
+    await client.query("ROLLBACK");
+    transactionFinished = true;
+    return { success: false, statusCode, message };
+  };
+
+  try {
+    await client.query("BEGIN");
+    transactionStarted = true;
+
+    const ticketResult = await client.query(
+      `SELECT t.ticket_id, t.title, t.requester_id, t.assignee_id, t.ticket_department_id,
+              source.department_name AS source_department_name,
+              requester.email AS requester_email,
+              TRIM(CONCAT(requester.name, ' ', requester.surname)) AS requester_name
+       FROM ticket t
+       LEFT JOIN department source ON source.department_id = t.ticket_department_id
+       LEFT JOIN users requester ON requester.user_id = t.requester_id
+       WHERE t.ticket_id = $1 AND t.deleted_at IS NULL
+       FOR UPDATE OF t`,
+      [ticketId]
+    );
+
+    if (ticketResult.rowCount === 0) {
+      return await fail(404, "Ticket not found.");
+    }
+
+    const ticket = ticketResult.rows[0];
+    if (
+      ticket.ticket_department_id === null ||
+      currentUser.department_id === null ||
+      currentUser.department_id === undefined ||
+      Number(ticket.ticket_department_id) !== Number(currentUser.department_id)
+    ) {
+      return await fail(403, "You can only reroute tickets from your own department.");
+    }
+
+    if (Number(ticket.ticket_department_id) === departmentId) {
+      return await fail(400, "The destination must be a different department.");
+    }
+
+    const departmentResult = await client.query(
+      `SELECT department_id, department_name
+       FROM department
+       WHERE department_id = $1 AND LOWER(status) = 'active'
+       FOR SHARE`,
+      [departmentId]
+    );
+    if (departmentResult.rowCount === 0) {
+      return await fail(400, "The destination department does not exist or is inactive.");
+    }
+
+    const categoryResult = await client.query(
+      `SELECT category_id
+       FROM category
+       WHERE category_id = $1
+         AND category_department_id = $2
+         AND LOWER(status) = 'active'
+       FOR SHARE`,
+      [categoryId, departmentId]
+    );
+    if (categoryResult.rowCount === 0) {
+      return await fail(400, "Choose an active category that belongs to the destination department.");
+    }
+
+    const destinationDepartmentName = departmentResult.rows[0].department_name as string;
+    const sourceDepartmentName = ticket.source_department_name || "the previous department";
+    const internalNote =
+      `Ticket rerouted from ${sourceDepartmentName} to ${destinationDepartmentName}. ` +
+      `Reason: ${trimmedReason}`;
+    const publicMessage = publicMessageInput?.trim() ||
+      `Your ticket has been rerouted to ${destinationDepartmentName} so the correct team can assist. ` +
+      `Reason: ${trimmedReason}`;
+
+    await client.query(
+      `UPDATE ticket
+       SET ticket_department_id = $1,
+           ticket_category_id = $2,
+           assignee_id = NULL,
+           ticket_status = 'Open',
+           step = 0,
+           updated_at = NOW()
+       WHERE ticket_id = $3`,
+      [departmentId, categoryId, ticketId]
+    );
+
+    await client.query(
+      `INSERT INTO comment (ticket_id, author_id, body, is_internal, created_at, updated_at)
+       VALUES ($1, $2, $3, TRUE, NOW(), NOW()),
+              ($1, $2, $4, FALSE, NOW(), NOW())`,
+      [ticketId, currentUser.user_id, internalNote, publicMessage]
+    );
+    await client.query(
+      `INSERT INTO internal_note (ticket_id, author, body, created_at)
+       VALUES ($1, $2, $3, NOW())`,
+      [ticketId, currentUser.user_id, internalNote]
+    );
+
+    const updatedTicketResult = await client.query(
+      `SELECT ${TICKET_SELECT_FIELDS}
+       FROM ticket t
+       ${TICKET_JOINS}
+       WHERE t.ticket_id = $1`,
+      [ticketId]
+    );
+
+    await client.query("COMMIT");
+    transactionFinished = true;
+
+    if (ticket.requester_email) {
+      sendTicketCommentEmail({
+        recipientEmail: ticket.requester_email,
+        recipientName: ticket.requester_name || "Valued User",
+        ticketId,
+        ticketTitle: ticket.title,
+        authorName: `${currentUser.name} ${currentUser.surname || ""}`.trim(),
+        authorRole: currentUser.role,
+        commentBody: publicMessage,
+        isInternal: false
+      }).catch((error) => {
+        console.error("[ticketService] Failed to send reroute message to requester:", error);
+      });
+    }
+
+    return {
+      success: true,
+      statusCode: 200,
+      message: "Ticket rerouted successfully.",
+      ticket: updatedTicketResult.rows[0] as Ticket
+    };
+  } catch (error) {
+    if (transactionStarted && !transactionFinished) {
+      await client.query("ROLLBACK");
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
 export const deleteTicket = async (
   ticketId: number,
   softDelete: boolean = true

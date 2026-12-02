@@ -15,9 +15,11 @@ import {
   updateStatus,
   approveTicket,
   rejectTicket,
-  getAgents
+  getAgents,
+  rerouteTicket
 } from "../controllers/ticketsController";
 import { requireAuth } from "../middleware/authMiddlware";
+import { requireTicketDepartmentAccess } from "../middleware/ticketDepartmentAccessMiddleware";
 
 const router = Router();
 
@@ -33,41 +35,44 @@ router.post("/create", createTicket);
 // Retrieve list of tickets with filtering & pagination
 router.get("/", fetchTickets);
 
+// Reroute a ticket to a new department and category
+router.patch("/:id/reroute", requireTicketDepartmentAccess, rerouteTicket);
+
 // Assign (or self-assign / claim / reassign) ticket
-router.put("/:id/assign", assignTicket);
-router.patch("/:id/assign", assignTicket);
-router.put("/:id/reassign", assignTicket);
-router.patch("/:id/reassign", assignTicket);
+router.put("/:id/assign", requireTicketDepartmentAccess, assignTicket);
+router.patch("/:id/assign", requireTicketDepartmentAccess, assignTicket);
+router.put("/:id/reassign", requireTicketDepartmentAccess, assignTicket);
+router.patch("/:id/reassign", requireTicketDepartmentAccess, assignTicket);
 
 // Agent / Admin Status Actions
-router.patch("/:id/status", updateStatus);
-router.put("/:id/status", updateStatus);
+router.patch("/:id/status", requireTicketDepartmentAccess, updateStatus);
+router.put("/:id/status", requireTicketDepartmentAccess, updateStatus);
 
 // Lead Administrative Actions: Approve / Reject
-router.patch("/:id/approve", approveTicket);
-router.post("/:id/approve", approveTicket);
-router.patch("/:id/reject", rejectTicket);
-router.post("/:id/reject", rejectTicket);
+router.patch("/:id/approve", requireTicketDepartmentAccess, approveTicket);
+router.post("/:id/approve", requireTicketDepartmentAccess, approveTicket);
+router.patch("/:id/reject", requireTicketDepartmentAccess, rejectTicket);
+router.post("/:id/reject", requireTicketDepartmentAccess, rejectTicket);
 
 // Comments endpoints
-router.post("/:ticket_id/comments", addComment);
-router.get("/:ticket_id/comments", getComments);
-router.patch("/:ticket_id/comments/:id", editComment);
-router.delete("/:ticket_id/comments/:id", deleteComment);
+router.post("/:ticket_id/comments", requireTicketDepartmentAccess, addComment);
+router.get("/:ticket_id/comments", requireTicketDepartmentAccess, getComments);
+router.patch("/:ticket_id/comments/:id", requireTicketDepartmentAccess, editComment);
+router.delete("/:ticket_id/comments/:id", requireTicketDepartmentAccess, deleteComment);
 
 // Feedback endpoints
-router.post("/:ticket_id/feedback", submitFeedback);
-router.get("/:ticket_id/feedback", getFeedback);
+router.post("/:ticket_id/feedback", requireTicketDepartmentAccess, submitFeedback);
+router.get("/:ticket_id/feedback", requireTicketDepartmentAccess, getFeedback);
 
 // Retrieve details of a specific ticket
-router.get("/:id", getTicketById);
+router.get("/:id", requireTicketDepartmentAccess, getTicketById);
 
 // Update ticket details or status
-router.put("/update/:id", updateTicket);
-router.patch("/update/:id", updateTicket);
+router.put("/update/:id", requireTicketDepartmentAccess, updateTicket);
+router.patch("/update/:id", requireTicketDepartmentAccess, updateTicket);
 
 // Delete or soft-delete a ticket
-router.delete("/delete/:id", deleteTicket);
-router.delete("/:id", deleteTicket);
+router.delete("/delete/:id", requireTicketDepartmentAccess, deleteTicket);
+router.delete("/:id", requireTicketDepartmentAccess, deleteTicket);
 
 export default router;

@@ -8,6 +8,7 @@ export interface User {
     active: boolean;
     created_at: Date;
     department_id?: number | null;
+    department_name?: string | null;
 }
 
 export interface CreateUserDto {
