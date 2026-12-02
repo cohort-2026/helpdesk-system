@@ -9,6 +9,8 @@ export type Ticket = {
   department?: string
   title: string
   requester: string
+  assigneeName?: string | null
+  assigneeInitials?: string
   initials: string
   colour: string // avatar colour
   requesterInfo: string

@@ -38,6 +38,7 @@ function toUiStatus(s: string): Status {
 /** Map API Ticket → the shape TicketListPane / TicketConversationPane / TicketPropertiesPane expect */
 function toUiTicket(t: ApiTicket): Ticket {
   const name     = t.requester_name ?? "Unknown"
+  const assigneeName = t.assignee_name?.trim() || null
   const initials = name
     .split(" ")
     .map((w) => w[0]?.toUpperCase() ?? "")
@@ -49,6 +50,11 @@ function toUiTicket(t: ApiTicket): Ticket {
     "bg-fuchsia-600", "bg-teal-600", "bg-pink-600", "bg-green-600",
   ]
   const colour = AVATAR_COLOURS[name.charCodeAt(0) % AVATAR_COLOURS.length]
+  const assigneeInitials = assigneeName
+    ?.split(/\s+/)
+    .map((word) => word[0]?.toUpperCase() ?? "")
+    .slice(0, 2)
+    .join("")
 
   const created = new Date(t.created_at).toLocaleString("en-GB", {
     weekday: "short",
@@ -62,6 +68,8 @@ function toUiTicket(t: ApiTicket): Ticket {
     id:            `HD-${t.ticket_id}`,
     departmentId:  t.ticket_department_id,
     department:    t.department_name ?? "",
+    assigneeName,
+    assigneeInitials,
     title:         t.title,
     requester:     name,
     initials,
