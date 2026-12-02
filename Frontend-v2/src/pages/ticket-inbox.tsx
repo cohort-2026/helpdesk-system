@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useParams } from "react-router"
+import { useNavigate, useParams } from "react-router"
 import { AgentSidebar } from "#components/AgentHome/agentsidebar"
 import type { Priority } from "#components/AgentHome/prioritybadge"
 import { TicketListPane } from "#components/TicketInbox/Ticket-List-Pane"
@@ -127,6 +127,7 @@ const timeNow = () =>
 
 export default function TicketInbox() {
   const { id } = useParams()          // e.g. "1048" from /agent/tickets/1048
+  const navigate = useNavigate()
   const { user } = useAuth()
 
   const userId       = user?.id || user?.user_id || ""
@@ -173,14 +174,27 @@ export default function TicketInbox() {
     if (normalizedId && !ticket) {
       const numId = parseInt(normalizedId.replace("HD-", ""), 10)
       if (!isNaN(numId)) {
+        let active = true
         ticketService.fetchTicketById(numId)
-          .then((t) => setSingleTicket(toUiTicket(t)))
-          .catch(() => setSingleTicket(null))
+          .then((t) => {
+            if (!active) return
+            if (!t.assignee_id) {
+              navigate("/agent/ticket-queue", { replace: true })
+              return
+            }
+            setSingleTicket(toUiTicket(t))
+          })
+          .catch(() => {
+            if (active) setSingleTicket(null)
+          })
+        return () => {
+          active = false
+        }
       }
     } else {
       setSingleTicket(null)
     }
-  }, [normalizedId, ticket])
+  }, [normalizedId, ticket, navigate])
 
   const activeTicket = ticket || singleTicket
   // Also find the raw API ticket for operations that need ticket_id (number)

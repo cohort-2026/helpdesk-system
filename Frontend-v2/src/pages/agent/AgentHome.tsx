@@ -184,6 +184,7 @@ export default function AgentHome() {
       try {
         await claimTicket(ticketId)
         refetchMy()
+        navigate(`/agent/tickets/${ticketId}`)
       } catch (err: unknown) {
         const error = err as Error & { statusCode?: number }
         if (error.statusCode === 409) refetchDept()
@@ -191,7 +192,7 @@ export default function AgentHome() {
         setClaimingId(null)
       }
     },
-    [claimTicket, refetchMy, refetchDept],
+    [claimTicket, navigate, refetchMy, refetchDept],
   )
 
   /* ---- Greeting & date ---- */
@@ -338,8 +339,7 @@ export default function AgentHome() {
                       return (
                         <div
                           key={t.ticket_id}
-                          onClick={() => navigate(`/agent/tickets/${t.ticket_id}`)}
-                          className="cursor-pointer px-4 py-2.5 hover:bg-slate-50"
+                          className="px-4 py-2.5 hover:bg-slate-50"
                         >
                           <div className="flex items-center gap-2">
                             <span className="font-mono text-[11px] text-slate-400">

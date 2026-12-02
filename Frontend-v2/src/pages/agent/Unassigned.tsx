@@ -191,6 +191,7 @@ export default function Unassigned() {
       setSelected((old) => { const c = new Set(old); c.delete(ticketId); return c })
       try {
         await claimTicket(ticketId)
+        navigate(`/agent/tickets/${ticketId}`)
       } catch (err: unknown) {
         const e = err as Error & { statusCode?: number }
         // If 409 (race condition) just refresh; ticket already gone
@@ -199,7 +200,7 @@ export default function Unassigned() {
         setClaimingId(null)
       }
     },
-    [claimTicket, refetch],
+    [claimTicket, navigate, refetch],
   )
 
   /* "Claim next" — takes the first (most at-risk) ticket */
@@ -253,7 +254,7 @@ export default function Unassigned() {
           </Button>
           <Button
             onClick={claimNext}
-            disabled={loading || shown.length === 0}
+            disabled={loading || claimingId !== null || shown.length === 0}
             className="h-7 gap-1.5 rounded-md bg-indigo-600 px-3 text-xs text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             <Zap className="size-3" />
@@ -329,8 +330,6 @@ export default function Unassigned() {
                     return (
                       <TableRow
                         key={t.ticket_id}
-                        onClick={() => navigate(`/agent/tickets/${t.ticket_id}`)}
-                        className="cursor-pointer"
                       >
                         <TableCell
                           className="py-3 pl-4"
