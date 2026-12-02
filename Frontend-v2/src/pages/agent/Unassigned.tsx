@@ -135,19 +135,34 @@ function ErrorMessage({ onRetry }: { onRetry?: () => void }) {
   )
 }
 
-function FilterChip({ label, active = false }: { label: string; active?: boolean }) {
+function FilterChip({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
   return (
-    <button
-      type="button"
-      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] ${
-        active
-          ? "border-indigo-300 bg-indigo-50 text-indigo-700"
-          : "bg-white text-slate-700 hover:bg-slate-50"
-      }`}
-    >
-      {label}
+    <label className="relative inline-flex h-7 items-center gap-1 rounded-md border bg-white px-2.5 text-[11px] text-slate-700 hover:bg-slate-50">
+      <span>{label}:</span>
+      <select
+        aria-label={`${label} filter`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="max-w-36 cursor-pointer appearance-none bg-transparent pr-3 outline-none"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
       <ChevronDown className="size-3" />
-    </button>
+    </label>
   )
 }
 
@@ -163,6 +178,9 @@ export default function Unassigned() {
 
   const [search,   setSearch]   = useState("")
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [priorityFilter, setPriorityFilter] = useState("Any")
+  const [categoryFilter, setCategoryFilter] = useState("Any")
+  const [slaFilter, setSlaFilter] = useState("Any")
 
   /* Fetch open dept tickets */
   const { tickets: allDeptTickets, loading, error, claimTicket, refetch } = useTickets({
@@ -178,9 +196,31 @@ export default function Unassigned() {
   const unassigned = allDeptTickets.filter((t) => !t.assignee_id)
 
   /* Client-side search */
-  const shown = unassigned.filter((t) =>
-    `HD-${t.ticket_id} ${t.title}`.toLowerCase().includes(search.trim().toLowerCase()),
-  )
+  const categories = Array.from(
+    new Set(
+      unassigned
+        .map((ticket) => ticket.category_name ?? ticket.request_type_name ?? "—")
+        .filter((category) => category !== "—"),
+    ),
+  ).sort((a, b) => a.localeCompare(b))
+
+  const shown = unassigned.filter((ticket) => {
+    const matchesSearch = `HD-${ticket.ticket_id} ${ticket.title}`
+      .toLowerCase()
+      .includes(search.trim().toLowerCase())
+    const matchesPriority =
+      priorityFilter === "Any" || ticket.ticket_priority === priorityFilter
+    const category = ticket.category_name ?? ticket.request_type_name ?? "—"
+    const matchesCategory = categoryFilter === "Any" || category === categoryFilter
+    const slaState = toSla(ticket).state
+    const matchesSla =
+      slaFilter === "Any" ||
+      (slaFilter === "Breached" && slaState === "breached") ||
+      (slaFilter === "Due soon" && slaState === "soon") ||
+      (slaFilter === "On track" && slaState === "due")
+
+    return matchesSearch && matchesPriority && matchesCategory && matchesSla
+  })
 
   /* Claim a single ticket */
   const [claimingId, setClaimingId] = useState<number | null>(null)
@@ -265,9 +305,37 @@ export default function Unassigned() {
         {/* ---------- Filter row ---------- */}
         <div className="flex flex-wrap items-center gap-2 border-b px-6 py-2.5">
           <Filter className="size-3.5 text-slate-400" />
-          <FilterChip label="Priority: Any" />
-          <FilterChip label="Category: Any" />
-          <FilterChip label="SLA: Breached or due soon" active />
+          <FilterChip
+            label="Priority"
+            value={priorityFilter}
+            options={[
+              { value: "Any", label: "Any" },
+              { value: "High", label: "High" },
+              { value: "Medium", label: "Normal" },
+              { value: "Low", label: "Low" },
+            ]}
+            onChange={setPriorityFilter}
+          />
+          <FilterChip
+            label="Category"
+            value={categoryFilter}
+            options={[
+              { value: "Any", label: "Any" },
+              ...categories.map((category) => ({ value: category, label: category })),
+            ]}
+            onChange={setCategoryFilter}
+          />
+          <FilterChip
+            label="SLA"
+            value={slaFilter}
+            options={[
+              { value: "Any", label: "Any" },
+              { value: "Breached", label: "Breached" },
+              { value: "Due soon", label: "Due soon" },
+              { value: "On track", label: "On track" },
+            ]}
+            onChange={setSlaFilter}
+          />
 
           <div className="relative ml-auto w-56">
             <Search className="absolute left-2.5 top-2 size-3.5 text-slate-400" />
@@ -406,7 +474,7 @@ export default function Unassigned() {
                   {shown.length === 0 && unassigned.length > 0 && (
                     <TableRow className="hover:bg-transparent">
                       <TableCell colSpan={8} className="py-8 text-center text-xs text-slate-500">
-                        No tickets match your search.
+                        No tickets match these filters.
                       </TableCell>
                     </TableRow>
                   )}
