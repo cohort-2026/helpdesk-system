@@ -69,7 +69,7 @@ export default function AgentHome() {
   const userId       = user?.id || user?.user_id || ""
   const departmentId = user?.department_id ?? undefined
   const firstName    = user?.name?.split(" ")[0] ?? "Agent"
-  const department   = "IT Support" // could be extended from user context later
+  const department   = user?.department_name || "No department assigned"
 
   /* ---- Fetch my assigned active tickets ---- */
   const {

@@ -3,7 +3,13 @@ import bcrypt from "bcryptjs";
 import { User, CreateUserDto, UpdateUserDto } from "../types/user.types";
 
 export const findUserByEmail = async (email: string): Promise<User | null> => {
-  const { rows } = await query("SELECT * FROM users WHERE email = $1", [email]);
+  const { rows } = await query(
+    `SELECT u.*, d.department_name
+     FROM users u
+     LEFT JOIN department d ON d.department_id = u.department_id
+     WHERE u.email = $1`,
+    [email]
+  );
   return rows[0] || null;
 };
 
