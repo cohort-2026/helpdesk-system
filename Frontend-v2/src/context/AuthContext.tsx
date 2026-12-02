@@ -21,6 +21,7 @@ export interface User {
   role: Role;
   active?: boolean;
   department_id?: number | null;
+  department_name?: string | null;
 }
 
 interface AuthContextState {

@@ -102,12 +102,14 @@ export function TicketPropertiesPane({
         <Row label="Assignee">
           <span className="inline-flex items-center gap-1.5">
             <Avatar className="size-4">
-              <AvatarFallback className="bg-indigo-600 text-[7px] text-white">TN</AvatarFallback>
+              <AvatarFallback className="bg-indigo-600 text-[7px] text-white">
+                {ticket.assigneeInitials || "—"}
+              </AvatarFallback>
             </Avatar>
-            Thabo Nkosi (you)
+            {ticket.assigneeName || "Unassigned"}
           </span>
         </Row>
-        <Row label="Department">IT Support</Row>
+        <Row label="Department">{ticket.department || "—"}</Row>
         <Row label="Category">{ticket.category}</Row>
       </Section>
 

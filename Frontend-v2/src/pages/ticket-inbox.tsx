@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useParams } from "react-router"
+import { useNavigate, useParams } from "react-router"
 import { AgentSidebar } from "#components/AgentHome/agentsidebar"
 import type { Priority } from "#components/AgentHome/prioritybadge"
 import { TicketListPane } from "#components/TicketInbox/Ticket-List-Pane"
@@ -38,6 +38,7 @@ function toUiStatus(s: string): Status {
 /** Map API Ticket → the shape TicketListPane / TicketConversationPane / TicketPropertiesPane expect */
 function toUiTicket(t: ApiTicket): Ticket {
   const name     = t.requester_name ?? "Unknown"
+  const assigneeName = t.assignee_name?.trim() || null
   const initials = name
     .split(" ")
     .map((w) => w[0]?.toUpperCase() ?? "")
@@ -49,6 +50,11 @@ function toUiTicket(t: ApiTicket): Ticket {
     "bg-fuchsia-600", "bg-teal-600", "bg-pink-600", "bg-green-600",
   ]
   const colour = AVATAR_COLOURS[name.charCodeAt(0) % AVATAR_COLOURS.length]
+  const assigneeInitials = assigneeName
+    ?.split(/\s+/)
+    .map((word) => word[0]?.toUpperCase() ?? "")
+    .slice(0, 2)
+    .join("")
 
   const created = new Date(t.created_at).toLocaleString("en-GB", {
     weekday: "short",
@@ -60,6 +66,10 @@ function toUiTicket(t: ApiTicket): Ticket {
 
   return {
     id:            `HD-${t.ticket_id}`,
+    departmentId:  t.ticket_department_id,
+    department:    t.department_name ?? "",
+    assigneeName,
+    assigneeInitials,
     title:         t.title,
     requester:     name,
     initials,
@@ -117,6 +127,7 @@ const timeNow = () =>
 
 export default function TicketInbox() {
   const { id } = useParams()          // e.g. "1048" from /agent/tickets/1048
+  const navigate = useNavigate()
   const { user } = useAuth()
 
   const userId       = user?.id || user?.user_id || ""
@@ -163,14 +174,27 @@ export default function TicketInbox() {
     if (normalizedId && !ticket) {
       const numId = parseInt(normalizedId.replace("HD-", ""), 10)
       if (!isNaN(numId)) {
+        let active = true
         ticketService.fetchTicketById(numId)
-          .then((t) => setSingleTicket(toUiTicket(t)))
-          .catch(() => setSingleTicket(null))
+          .then((t) => {
+            if (!active) return
+            if (!t.assignee_id) {
+              navigate("/agent/ticket-queue", { replace: true })
+              return
+            }
+            setSingleTicket(toUiTicket(t))
+          })
+          .catch(() => {
+            if (active) setSingleTicket(null)
+          })
+        return () => {
+          active = false
+        }
       }
     } else {
       setSingleTicket(null)
     }
-  }, [normalizedId, ticket])
+  }, [normalizedId, ticket, navigate])
 
   const activeTicket = ticket || singleTicket
   // Also find the raw API ticket for operations that need ticket_id (number)
@@ -320,6 +344,15 @@ export default function TicketInbox() {
     [activeTicket, apiTicketId, agentName, agentInitials, setStatus],
   )
 
+  const moveTicket = useCallback(
+    async (payload: ticketService.TicketMovePayload) => {
+      await ticketService.rerouteTicket(payload)
+      await refetch()
+      setSingleTicket(null)
+    },
+    [refetch],
+  )
+
   /* ---- Render ---- */
   const myOpenCount = uiTickets.filter((t) => t.status !== "Resolved").length
 
@@ -343,6 +376,7 @@ export default function TicketInbox() {
             agentInitials={agentInitials}
             onSetStatus={setStatus}
             onSend={sendMessage}
+            onMove={moveTicket}
           />
           <TicketPropertiesPane
             ticket={activeTicket}

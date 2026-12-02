@@ -45,19 +45,19 @@ export function AgentSidebar({
         <div className="flex-1 leading-tight">
           <p className="text-xs font-semibold text-slate-900">Helpdesk</p>
         </div>
-        <span className="relative">
+        {/* <span className="relative">
           <Bell className="size-4 text-slate-500" />
           <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-red-500" />
-        </span>
+        </span> */}
       </div>
 
       {/* Search box */}
       <div className="relative px-3 pt-3">
-        <Search className="absolute left-5 top-[22px] size-3.5 text-slate-400" />
+        {/* <Search className="absolute left-5 top-[22px] size-3.5 text-slate-400" />
         <Input placeholder="Search" className="h-8 bg-white pl-8 pr-10 text-xs" />
         <kbd className="absolute right-5 top-[19px] rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">
           ⌘K
-        </kbd>
+        </kbd> */}
       </div>
 
       {/* Links */}
