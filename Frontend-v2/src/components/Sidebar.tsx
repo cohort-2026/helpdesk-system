@@ -22,6 +22,9 @@ function Sidebar({ navItems, userRole }: SidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  // Takes the first part of the address (like "department-lead") and builds the profile link
+const profileHref = `/${location.pathname.split("/")[1]}/profile`;
+const onProfilePage = location.pathname === profileHref;
 
   const currentRole = userRole || user?.role || "User";
   const displayName = user?.name ? `${user.name} ${user.surname ?? ""}`.trim() : "Ruan Steyn";
@@ -76,17 +79,27 @@ function Sidebar({ navItems, userRole }: SidebarProps) {
         })}
       </nav>
 
-      <div className="mt-auto flex items-center gap-2.5 border-t px-1 pt-3">
-        <Avatar className="size-7">
-          <AvatarFallback className="bg-slate-600 text-[10px] font-semibold text-white">
-            {userInitials}
-          </AvatarFallback>
-        </Avatar>
-        <div className="leading-tight">
-          <p className="text-xs font-semibold text-slate-900">{displayName}</p>
-          <p className="text-[10px] text-slate-500">{currentRole}</p>
-        </div>
-      </div>
+      <div className="mt-auto border-t pt-3">
+  <Link
+    to={profileHref}
+    aria-current={onProfilePage ? "page" : undefined}
+    className={cn(
+      "flex items-center gap-2.5 rounded-md border border-transparent px-1.5 py-1.5 transition-colors hover:bg-slate-100",
+      onProfilePage && "border-slate-200 bg-white shadow-sm hover:bg-white"
+    )}
+  >
+    <Avatar className="size-7">
+      <AvatarFallback className="bg-slate-600 text-[10px] font-semibold text-white">
+        {userInitials}
+      </AvatarFallback>
+    </Avatar>
+    <div className="leading-tight">
+      <p className="text-xs font-semibold text-slate-900">{displayName}</p>
+      <p className="text-[10px] text-slate-500">{currentRole}</p>
+    </div>
+  </Link>
+</div>
+
       <button
         type="button"
         onClick={() => {
