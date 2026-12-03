@@ -28,7 +28,7 @@ import MyRequests from "../pages/employee/my-requests/MyRequests";
 import Categories from "../pages/systemAdmin/Categories";
 import EmployeeTicketDetail from "../pages/employee/EmployeeTicketDetail";
 import ResolvedByMe from "../pages/agent/ResolvedByMe";
-import Sla from "@/pages/systemAdmin/Sla";
+import Sla from "../pages/systemAdmin/Sla";
 
 const AppRouter = () => {
   return (
