@@ -16,6 +16,7 @@ import {
   approveTicket,
   rejectTicket,
   getAgents,
+  getDepartmentStats,
   rerouteTicket
 } from "../controllers/ticketsController";
 import { requireAuth } from "../middleware/authMiddlware";
@@ -28,6 +29,9 @@ router.use(requireAuth);
 
 // List available agents for reassignment (must be declared before /:id)
 router.get("/agents", getAgents);
+
+// Department Lead dashboard stats & analytics (must be declared before /:id)
+router.get("/department-stats", getDepartmentStats);
 
 // Create a new ticket
 router.post("/create", createTicket);

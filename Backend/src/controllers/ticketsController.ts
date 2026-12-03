@@ -249,6 +249,7 @@ export const fetchTickets = async (req: Request, res: Response) => {
   const deptParam = (req.query.department_id || req.query.department) as string;
   const creatorParam = (req.query.creator_id || req.query.requester_id || req.query.creator) as string;
   const assigneeParam = (req.query.assignee_id || req.query.assignee) as string;
+  const approvalDecisionParam = req.query.approval_decision as string;
   const searchParam = req.query.search as string;
   const includeDeletedParam = req.query.include_deleted === "true";
 
@@ -308,6 +309,7 @@ export const fetchTickets = async (req: Request, res: Response) => {
     department_id: parsedDeptId,
     creator_id: creatorParam?.trim() || null,
     assignee_id: assigneeParam?.trim() || null,
+    approval_decision: approvalDecisionParam?.trim() || null,
     search: searchParam?.trim() || null,
     include_deleted
   };
@@ -1009,6 +1011,35 @@ export const getAgents = async (req: Request, res: Response) => {
   try {
     const agents = await ticketService.getAvailableAgents(deptId);
     return res.status(200).json({ agents });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+// GET /api/tickets/department-stats
+export const getDepartmentStats = async (req: Request, res: Response) => {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ message: "Not authenticated" });
+  }
+
+  if (!["Department Lead", "System Admin", "Platform Admin"].includes(user.role)) {
+    return res.status(403).json({ message: "Forbidden: Department Lead or Admin role required." });
+  }
+
+  const requestedDept = parsePositiveInteger(req.query.department_id);
+  const userDept = parsePositiveInteger(user.department_id);
+  const targetDeptId = user.role === "Department Lead" ? userDept : (requestedDept ?? userDept);
+
+  if (targetDeptId === null) {
+    return res.status(400).json({ message: "Department ID is required." });
+  }
+
+  const days = parsePositiveInteger(req.query.days) ?? 30;
+
+  try {
+    const stats = await ticketService.getDepartmentLeadStats(targetDeptId, days);
+    return res.status(200).json(stats);
   } catch (error) {
     return handleError(res, error);
   }

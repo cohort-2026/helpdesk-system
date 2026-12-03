@@ -31,8 +31,17 @@ export interface Ticket {
   request_type_name?: string | null;
   requester_name?: string | null;
   requester_email?: string | null;
+  requester_department_name?: string | null;
   assignee_name?: string | null;
   assignee_email?: string | null;
+  first_response_due_at?: Date | null;
+  resolution_due_at?: Date | null;
+  first_responded_at?: Date | null;
+  resolved_at?: Date | null;
+  approval_decision?: "approved" | "rejected" | null;
+  approval_reason?: string | null;
+  approved_by?: string | null;
+  approved_at?: Date | null;
   step?: number;
   extra_fields?: Record<string, any>;
   feedback?: TicketFeedback | null;
@@ -90,6 +99,7 @@ export interface CreateTicketDto {
   request_type_id?: number | null;
   requester_id: string;
   assignee_id?: string | null;
+  approval_decision?: string | null;
   step?: number;
   extra_fields?: Record<string, any>;
 }
@@ -103,6 +113,7 @@ export interface UpdateTicketDto {
   category_id?: number | null;
   request_type_id?: number | null;
   assignee_id?: string | null;
+  approval_decision?: string | null;
   step?: number;
   extra_fields?: Record<string, any>;
 }
@@ -113,6 +124,7 @@ export interface TicketFilters {
   department_id?: number | null;
   creator_id?: string | null;
   assignee_id?: string | null;
+  approval_decision?: string | null;
   step?: number;
   extra_fields?: Record<string, any>;
   search?: string | null;

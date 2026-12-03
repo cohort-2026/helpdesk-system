@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useState, useCallback } from "react";
+import { Link, useNavigate } from "react-router";
 import { ShieldCheck } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
@@ -19,31 +19,9 @@ import {
   SelectValue,
 } from "#components/ui/select";
 import { Table, TableBody, TableCell, TableRow } from "#components/ui/table";
-
-/* ---------- Fake data (swap for the API later) ---------- */
-
-const kpis = [
-  { label: "Open backlog", value: "46", note: "+6 vs last Tuesday", tone: "default" },
-  { label: "Unassigned", value: "12", note: "oldest 3h 10m", tone: "warning" },
-  { label: "Breached", value: "2", note: "both first response", tone: "danger" },
-  { label: "Avg first response", value: "42m", note: "92% within target", tone: "default" },
-  { label: "Avg resolution", value: "9h 20m", note: "87% within SLA", tone: "default" },
-  { label: "CSAT", value: "94%", note: "48 ratings · reopen rate 4%", tone: "default" },
-] as const;
-
-const urgentTickets = [
-  { id: "HD-1045", title: "Can't log in to Sage after password change", assignee: "TM", priority: "Urgent", status: "Breached 25m" },
-  { id: "HD-1050", title: "Laptop screen cracked after a fall", assignee: null, priority: "High", status: "Breached 10m" },
-  { id: "HD-1049", title: "Finance shared drive access", assignee: null, priority: "Normal", status: "Due in 35m" },
-  { id: "HD-1048", title: "VPN drops every 10 minutes", assignee: "SM", priority: "High", status: "Due in 1h 54m" },
-];
-
-const agents = [
-  { name: "Thabo Nkosi", initials: "TN", open: 6, waiting: 2, breached: 1 },
-  { name: "Sipho Mahlangu", initials: "SM", open: 9, waiting: 2, breached: 1 },
-  { name: "Megan Fourie", initials: "MF", open: 4, waiting: 1, breached: 0 },
-  { name: "Lindiwe Shabalala", initials: "LS", open: 7, waiting: 1, breached: 0 },
-];
+import { useAuth } from "#context/AuthContext";
+import { fetchDepartmentStats } from "../../services/ticketService";
+import type { DepartmentLeadStats } from "#types/ticket.types";
 
 /* ---------- Small helpers ---------- */
 
@@ -60,24 +38,128 @@ const valueColours = {
 };
 
 function priorityClass(priority: string) {
-  if (priority === "Urgent") return "bg-red-100 text-red-700";
   if (priority === "High") return "bg-orange-100 text-orange-700";
+  if (priority === "Low") return "bg-slate-100 text-slate-600";
   return "bg-blue-100 text-blue-700";
 }
 
-function statusClass(status: string) {
-  return status.startsWith("Breached")
-    ? "bg-red-100 text-red-700"
-    : "bg-amber-100 text-amber-800";
+function formatDuration(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined || Number.isNaN(minutes)) return "—";
+  if (minutes < 60) return `${Math.max(1, Math.round(minutes))}m`;
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  if (h < 24) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  const remH = h % 24;
+  return remH > 0 ? `${d}d ${remH}h` : `${d}d`;
+}
+
+function formatRelativeAge(dateStr: string | null | undefined): string {
+  if (!dateStr) return "—";
+  const diffMins = Math.max(0, Math.floor((Date.now() - new Date(dateStr).getTime()) / 60_000));
+  return formatDuration(diffMins);
+}
+
+function getSlaBadge(ticket: DepartmentLeadStats["urgentTickets"][number]): { text: string; breached: boolean } {
+  const dueStr = ticket.resolution_due_at || new Date(new Date(ticket.created_at).getTime() + 24 * 3_600_000).toISOString();
+  const diffMs = new Date(dueStr).getTime() - Date.now();
+  const diffMins = Math.round(Math.abs(diffMs) / 60_000);
+  if (diffMs < 0) {
+    return { text: `Breached ${formatDuration(diffMins)}`, breached: true };
+  }
+  return { text: `Due in ${formatDuration(diffMins)}`, breached: false };
+}
+
+function initialsOf(name: string | null | undefined): string {
+  if (!name) return "?";
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .slice(0, 2)
+    .join("");
 }
 
 /* ---------- Page ---------- */
 
 export default function DepartmentLeadDashboard() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
   const [range, setRange] = useState("30");
+  const [stats, setStats] = useState<DepartmentLeadStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Used to make the workload bars the right length
-  const busiest = Math.max(...agents.map((a) => a.open + a.waiting));
+  const loadStats = useCallback(async (days: number) => {
+    try {
+      setLoading(true);
+      setError(null);
+      const data = await fetchDepartmentStats(days);
+      setStats(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load department dashboard.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStats(Number(range));
+  }, [range, loadStats]);
+
+  const now = new Date();
+  const dateText = now.toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  }) + ", " + now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+  const deptName = stats?.department?.department_name || user?.department_name || "Department";
+  const k = stats?.kpis;
+  const agents = stats?.agents ?? [];
+  const urgentTickets = stats?.urgentTickets ?? [];
+  const approvals = stats?.approvals;
+
+  const kpis = [
+    {
+      label: "Open backlog",
+      value: k ? String(k.openBacklog) : "—",
+      note: k ? `${k.totalInRange} created in ${range}d` : "Active tickets",
+      tone: "default" as const,
+    },
+    {
+      label: "Unassigned",
+      value: k ? String(k.unassignedCount) : "—",
+      note: k?.oldestUnassignedAt ? `oldest ${formatRelativeAge(k.oldestUnassignedAt)}` : "all assigned",
+      tone: (k?.unassignedCount ?? 0) > 0 ? ("warning" as const) : ("default" as const),
+    },
+    {
+      label: "Breached",
+      value: k ? String(k.breachedCount) : "—",
+      note: (k?.breachedCount ?? 0) > 0 ? "SLA exceeded" : "within SLA",
+      tone: (k?.breachedCount ?? 0) > 0 ? ("danger" as const) : ("default" as const),
+    },
+    {
+      label: "Avg first response",
+      value: formatDuration(k?.avgFirstResponseMinutes),
+      note: k?.firstResponseSlaPct !== null && k?.firstResponseSlaPct !== undefined ? `${k.firstResponseSlaPct}% within target` : "no replies yet",
+      tone: "default" as const,
+    },
+    {
+      label: "Avg resolution",
+      value: formatDuration(k?.avgResolutionMinutes),
+      note: k?.resolutionSlaPct !== null && k?.resolutionSlaPct !== undefined ? `${k.resolutionSlaPct}% within SLA` : "no resolved yet",
+      tone: "default" as const,
+    },
+    {
+      label: "CSAT",
+      value: k?.csatPct !== null && k?.csatPct !== undefined ? `${k.csatPct}%` : "—",
+      note: k?.csatCount ? `${k.csatCount} ratings · avg ${k.avgRating ?? "—"}/5` : "no ratings yet",
+      tone: "default" as const,
+    },
+  ];
+
+  const busiest = Math.max(1, ...agents.map((a) => a.open_count + a.waiting_count));
 
   return (
     <div className="space-y-4 p-6">
@@ -86,7 +168,7 @@ export default function DepartmentLeadDashboard() {
         <div>
           <h1 className="text-xl font-semibold">Dashboard</h1>
           <p className="text-sm text-muted-foreground">
-            IT Support · Tuesday 10 November, 14:20
+            {deptName} · {dateText}
           </p>
         </div>
 
@@ -102,6 +184,12 @@ export default function DepartmentLeadDashboard() {
         </Select>
       </div>
 
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
       {/* Six number tiles */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {kpis.map((kpi) => (
@@ -109,7 +197,7 @@ export default function DepartmentLeadDashboard() {
             <CardContent className="space-y-1 p-4">
               <p className="text-xs text-muted-foreground">{kpi.label}</p>
               <p className={`text-3xl font-semibold ${valueColours[kpi.tone]}`}>
-                {kpi.value}
+                {loading && !stats ? "…" : kpi.value}
               </p>
               <p className="text-xs text-muted-foreground">{kpi.note}</p>
             </CardContent>
@@ -130,40 +218,56 @@ export default function DepartmentLeadDashboard() {
             </Link>
           </CardHeader>
           <CardContent className="p-0">
-            <Table>
-              <TableBody>
-                {urgentTickets.map((t) => (
-                  <TableRow key={t.id}>
-                    <TableCell className="w-20 font-mono text-xs text-muted-foreground">
-                      {t.id}
-                    </TableCell>
-                    <TableCell>
-                      {/* Plain text now, not clickable */}
-                      <span className="text-sm">{t.title}</span>
-                    </TableCell>
-                    <TableCell className="w-24 text-xs">
-                      {t.assignee ? (
-                        <Avatar className="size-6">
-                          <AvatarFallback className="bg-indigo-600 text-[10px] text-white">
-                            {t.assignee}
-                          </AvatarFallback>
-                        </Avatar>
-                      ) : (
-                        <span className="text-red-600">Unassigned</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="w-20">
-                      <Badge className={priorityClass(t.priority)}>
-                        {t.priority}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="w-32">
-                      <Badge className={statusClass(t.status)}>{t.status}</Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            {loading && !stats ? (
+              <p className="p-6 text-center text-xs text-muted-foreground">Loading tickets…</p>
+            ) : urgentTickets.length === 0 ? (
+              <p className="p-6 text-center text-xs text-muted-foreground">
+                No active tickets in queue.
+              </p>
+            ) : (
+              <Table>
+                <TableBody>
+                  {urgentTickets.map((t) => {
+                    const sla = getSlaBadge(t);
+                    return (
+                      <TableRow
+                        key={t.ticket_id}
+                        className="cursor-pointer hover:bg-slate-50"
+                        onClick={() => navigate(`/department-lead/tickets/${t.ticket_id}`)}
+                      >
+                        <TableCell className="w-20 font-mono text-xs text-muted-foreground">
+                          HD-{t.ticket_id}
+                        </TableCell>
+                        <TableCell>
+                          <span className="text-sm font-medium">{t.title}</span>
+                        </TableCell>
+                        <TableCell className="w-24 text-xs">
+                          {t.assignee_name ? (
+                            <Avatar className="size-6" title={t.assignee_name}>
+                              <AvatarFallback className="bg-indigo-600 text-[10px] text-white">
+                                {initialsOf(t.assignee_name)}
+                              </AvatarFallback>
+                            </Avatar>
+                          ) : (
+                            <span className="text-red-600 font-medium">Unassigned</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="w-20">
+                          <Badge className={priorityClass(t.ticket_priority)}>
+                            {t.ticket_priority}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="w-32">
+                          <Badge className={sla.breached ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}>
+                            {sla.text}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
           </CardContent>
         </Card>
 
@@ -175,38 +279,56 @@ export default function DepartmentLeadDashboard() {
                 <span className="size-2 rounded-sm bg-indigo-600" /> Open
               </span>
               <span className="flex items-center gap-1">
-                <span className="size-2 rounded-sm bg-amber-400" /> Waiting on employee
+                <span className="size-2 rounded-sm bg-amber-400" /> Waiting
               </span>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            {agents.map((a) => (
-              <div key={a.name} className="flex items-center gap-3">
-                <Avatar className="size-6">
-                  <AvatarFallback className="text-[10px]">{a.initials}</AvatarFallback>
-                </Avatar>
-                <span className="w-32 text-sm">{a.name}</span>
+            {loading && !stats ? (
+              <p className="text-xs text-muted-foreground">Loading workload…</p>
+            ) : agents.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No agents assigned to this department.</p>
+            ) : (
+              agents.map((a) => {
+                const fullName = [a.name, a.surname].filter(Boolean).join(" ");
+                const totalLoad = a.open_count + a.waiting_count;
+                return (
+                  <div key={a.user_id} className="flex items-center gap-3">
+                    <Avatar className="size-6">
+                      <AvatarFallback className="text-[10px]">
+                        {initialsOf(fullName)}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="w-32 truncate text-sm" title={fullName}>
+                      {fullName}
+                    </span>
 
-                {/* Stacked bar: open (indigo) then waiting (amber) */}
-                <div className="flex h-2 flex-1">
-                  <div
-                    className="rounded-l bg-indigo-600"
-                    style={{ width: `${(a.open / busiest) * 100}%` }}
-                  />
-                  <div
-                    className="rounded-r bg-amber-400"
-                    style={{ width: `${(a.waiting / busiest) * 100}%` }}
-                  />
-                </div>
+                    {/* Stacked bar: open (indigo) then waiting (amber) */}
+                    <div className="flex h-2 flex-1 rounded bg-slate-100 overflow-hidden">
+                      {a.open_count > 0 && (
+                        <div
+                          className="bg-indigo-600"
+                          style={{ width: `${(a.open_count / busiest) * 100}%` }}
+                        />
+                      )}
+                      {a.waiting_count > 0 && (
+                        <div
+                          className="bg-amber-400"
+                          style={{ width: `${(a.waiting_count / busiest) * 100}%` }}
+                        />
+                      )}
+                    </div>
 
-                <span className="w-5 text-right text-sm font-medium">
-                  {a.open + a.waiting}
-                </span>
-                <span className="w-16 text-xs text-red-600">
-                  {a.breached > 0 ? `${a.breached} breached` : ""}
-                </span>
-              </div>
-            ))}
+                    <span className="w-5 text-right text-sm font-medium">
+                      {totalLoad}
+                    </span>
+                    <span className="w-16 text-xs text-red-600">
+                      {a.breached_count > 0 ? `${a.breached_count} breached` : ""}
+                    </span>
+                  </div>
+                );
+              })
+            )}
           </CardContent>
         </Card>
       </div>
@@ -218,9 +340,14 @@ export default function DepartmentLeadDashboard() {
             <ShieldCheck className="size-5" />
           </div>
           <div className="flex-1">
-            <p className="text-sm font-medium">3 requests waiting for your approval</p>
+            <p className="text-sm font-medium">
+              {approvals?.pendingCount ?? 0}{" "}
+              {approvals?.pendingCount === 1 ? "request" : "requests"} waiting for your approval
+            </p>
             <p className="text-xs text-muted-foreground">
-              Oldest: Finance folder access, 1 day
+              {approvals?.oldestPendingAt
+                ? `Oldest waiting: ${formatRelativeAge(approvals.oldestPendingAt)}`
+                : "All approval requests are up to date"}
             </p>
           </div>
           <Button asChild variant="outline" size="sm">

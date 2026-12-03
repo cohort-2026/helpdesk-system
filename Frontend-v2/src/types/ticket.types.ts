@@ -73,8 +73,17 @@ export interface Ticket {
   request_type_name?: string | null;
   requester_name?: string | null;
   requester_email?: string | null;
+  requester_department_name?: string | null;
   assignee_name?: string | null;
   assignee_email?: string | null;
+  first_response_due_at?: string | null;
+  resolution_due_at?: string | null;
+  first_responded_at?: string | null;
+  resolved_at?: string | null;
+  approval_decision?: "approved" | "rejected" | null;
+  approval_reason?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
   step?: number;
   extra_fields?: Record<string, any>;
   comments?: TicketComment[];
@@ -99,6 +108,7 @@ export interface TicketFilters {
   requester_id?: string;
   creator_id?: string;
   assignee_id?: string;
+  approval_decision?: string;
   search?: string;
   page?: number;
   limit?: number;
@@ -122,4 +132,62 @@ export interface TicketApiResponse {
 export interface TicketApiError {
   message: string;
   errors?: string[];
+}
+
+export interface DepartmentLeadStats {
+  department: {
+    department_id: number;
+    department_name: string;
+  };
+  days: number;
+  kpis: {
+    openBacklog: number;
+    unassignedCount: number;
+    oldestUnassignedAt: string | null;
+    breachedCount: number;
+    avgFirstResponseMinutes: number | null;
+    firstResponseSlaPct: number | null;
+    avgResolutionMinutes: number | null;
+    resolutionSlaPct: number | null;
+    csatPct: number | null;
+    csatCount: number;
+    avgRating: number | null;
+    totalInRange: number;
+    resolvedInRange: number;
+  };
+  approvals: {
+    pendingCount: number;
+    oldestPendingAt: string | null;
+  };
+  urgentTickets: {
+    ticket_id: number;
+    title: string;
+    ticket_priority: TicketPriority;
+    ticket_status: TicketStatus;
+    assignee_id: string | null;
+    assignee_name: string | null;
+    created_at: string;
+    first_response_due_at: string | null;
+    resolution_due_at: string | null;
+  }[];
+  agents: {
+    user_id: string;
+    name: string;
+    surname: string | null;
+    email: string;
+    role: string;
+    active: boolean;
+    open_count: number;
+    waiting_count: number;
+    breached_count: number;
+    resolved_7d_count: number;
+    avg_first_response_minutes: number | null;
+    csat_pct: number | null;
+    csat_count: number;
+  }[];
+  reports: {
+    byStatus: { status: string; count: number }[];
+    byPriority: { priority: string; count: number }[];
+    byCategory: { category: string; count: number }[];
+  };
 }
