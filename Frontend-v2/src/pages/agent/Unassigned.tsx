@@ -4,6 +4,7 @@ import { CheckCircle2, ChevronDown, Filter, RefreshCw, Search, Zap } from "lucid
 import { AgentSidebar } from "#components/AgentHome/agentsidebar"
 import { PriorityBadge, type Priority } from "#components/AgentHome/prioritybadge"
 import { SlaChip, type SlaState } from "#components/AgentHome/sla-chip"
+import { compareResolutionSla, getResolutionSla, useSlaNow } from "@/lib/sla"
 import { Avatar, AvatarFallback } from "#components/ui/avatar"
 import { Badge } from "#components/ui/badge"
 import { Button } from "#components/ui/button"
@@ -29,6 +30,7 @@ import type { Ticket as ApiTicket } from "#types/ticket.types"
 /** Map API TicketPriority → PriorityBadge Priority */
 function toPriority(p: string): Priority {
   switch (p) {
+    case "Urgent": return "urgent"
     case "High":   return "high"
     case "Medium": return "medium"
     case "Low":    return "low"
@@ -36,13 +38,8 @@ function toPriority(p: string): Priority {
   }
 }
 
-/** Derive SlaState + text from ticket age */
-function toSla(ticket: ApiTicket): { state: SlaState; text: string } {
-  const ageMs = Date.now() - new Date(ticket.created_at).getTime()
-  const ageH  = ageMs / 3_600_000
-  if (ageH > 24)  return { state: "breached", text: `Breached ${Math.floor(ageH - 24)}h` }
-  if (ageH > 20)  return { state: "soon",     text: `Due in ${Math.round((24 - ageH) * 60)}m` }
-  return { state: "due", text: `Due in ${Math.round((24 - ageH) * 60)}m` }
+function toSla(ticket: ApiTicket, now: number): { state: SlaState; text: string } {
+  return getResolutionSla(ticket, now)
 }
 
 /** Relative age string */
@@ -173,6 +170,7 @@ function FilterChip({
 export default function Unassigned() {
   const navigate = useNavigate()
   const { user } = useAuth()
+  const slaNow = useSlaNow()
 
   const departmentId = user?.department_id ?? undefined
 
@@ -193,7 +191,9 @@ export default function Unassigned() {
   })
 
   /* Only truly unassigned ones */
-  const unassigned = allDeptTickets.filter((t) => !t.assignee_id)
+  const unassigned = allDeptTickets
+    .filter((t) => !t.assignee_id)
+    .sort((a, b) => compareResolutionSla(a, b, slaNow))
 
   /* Client-side search */
   const categories = Array.from(
@@ -212,12 +212,13 @@ export default function Unassigned() {
       priorityFilter === "Any" || ticket.ticket_priority === priorityFilter
     const category = ticket.category_name ?? ticket.request_type_name ?? "—"
     const matchesCategory = categoryFilter === "Any" || category === categoryFilter
-    const slaState = toSla(ticket).state
+    const slaState = toSla(ticket, slaNow).state
     const matchesSla =
       slaFilter === "Any" ||
       (slaFilter === "Breached" && slaState === "breached") ||
       (slaFilter === "Due soon" && slaState === "soon") ||
-      (slaFilter === "On track" && slaState === "due")
+      (slaFilter === "On track" && (slaState === "due" || slaState === "met")) ||
+      (slaFilter === "Met" && slaState === "met")
 
     return matchesSearch && matchesPriority && matchesCategory && matchesSla
   })
@@ -280,7 +281,7 @@ export default function Unassigned() {
             <p className="text-xs text-slate-500">
               {loading
                 ? "Loading…"
-                : `${unassigned.length} ticket${unassigned.length !== 1 ? "s" : ""} · sorted by age, most at risk first`}
+                : `${unassigned.length} ticket${unassigned.length !== 1 ? "s" : ""} · sorted by SLA due time, most at risk first`}
             </p>
           </div>
           <Button
@@ -310,6 +311,7 @@ export default function Unassigned() {
             value={priorityFilter}
             options={[
               { value: "Any", label: "Any" },
+              { value: "Urgent", label: "Urgent" },
               { value: "High", label: "High" },
               { value: "Medium", label: "Normal" },
               { value: "Low", label: "Low" },
@@ -333,6 +335,7 @@ export default function Unassigned() {
               { value: "Breached", label: "Breached" },
               { value: "Due soon", label: "Due soon" },
               { value: "On track", label: "On track" },
+              { value: "Met", label: "Met" },
             ]}
             onChange={setSlaFilter}
           />
@@ -392,7 +395,7 @@ export default function Unassigned() {
 
                 <TableBody>
                   {shown.map((t: ApiTicket) => {
-                    const sla  = toSla(t)
+                    const sla  = toSla(t, slaNow)
                     const pri  = toPriority(t.ticket_priority)
                     const isClaiming = claimingId === t.ticket_id
                     return (

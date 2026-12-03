@@ -1,9 +1,9 @@
 import { useState } from "react"
 import { Link } from "react-router"
-import { ChevronDown } from "lucide-react"
 import { Avatar, AvatarFallback } from "#components/ui/avatar"
 import { PriorityBadge } from "#components/AgentHome/prioritybadge"
 import { SlaChip } from "#components/AgentHome/sla-chip"
+import { compareResolutionSla, useSlaNow } from "@/lib/sla"
 import { slaOf, type Ticket } from "./ticket-data"
 
 const STATUS_FILTERS = [
@@ -30,9 +30,24 @@ export function TicketListPane({
   loading?: boolean
 }) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("Open")
+  const now = useSlaNow()
   const filteredTickets = tickets.filter(
     (ticket) => statusFilter === "All" || ticket.status === statusFilter,
-  )
+  ).sort((a, b) => compareResolutionSla(
+    {
+      resolution_due_at: a.resolutionDueAt,
+      resolved_at: a.resolvedAt,
+      resolution_target_minutes: a.resolutionTargetMinutes,
+      sla_due_soon_percent: a.dueSoonPercent,
+    },
+    {
+      resolution_due_at: b.resolutionDueAt,
+      resolved_at: b.resolvedAt,
+      resolution_target_minutes: b.resolutionTargetMinutes,
+      sla_due_soon_percent: b.dueSoonPercent,
+    },
+    now,
+  ))
   const heading = statusFilter === "All"
     ? "All tickets"
     : statusFilter === "Open"

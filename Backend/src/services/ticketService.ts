@@ -34,6 +34,15 @@ const TICKET_SELECT_FIELDS = `
   t.created_at,
   t.updated_at,
   t.deleted_at,
+  t.first_response_due_at,
+  t.resolution_due_at,
+  t.first_response_at,
+  t.resolved_at,
+  t.first_response_target_minutes,
+  t.resolution_target_minutes,
+  (SELECT due_soon_percent
+   FROM sla_configuration
+   WHERE configuration_id = 1) AS sla_due_soon_percent,
   d.department_name,
   c.category_name,
   rt.request_type_name,
@@ -93,7 +102,7 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
   const {
     title,
     description = null,
-    priority = "Low",
+    priority = "Medium",
     status = "Open",
     department_id = null,
     category_id = null,
@@ -105,7 +114,10 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
   } = dto;
 
   const insertResult = await pool.query(
-    `INSERT INTO ticket (
+    `WITH ticket_clock AS (
+       SELECT NOW() AS created_at
+     )
+     INSERT INTO ticket (
       title,
       description,
       ticket_department_id,
@@ -118,9 +130,19 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
       step,
       extra_fields,
       created_at,
-      updated_at
+      updated_at,
+      first_response_due_at,
+      resolution_due_at,
+      first_response_target_minutes,
+      resolution_target_minutes
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, NOW(), NOW())
+    SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb,
+           ticket_clock.created_at, ticket_clock.created_at,
+           ticket_clock.created_at + (policy.first_response_minutes * INTERVAL '1 minute'),
+           ticket_clock.created_at + (policy.resolution_minutes * INTERVAL '1 minute'),
+           policy.first_response_minutes, policy.resolution_minutes
+    FROM ticket_clock
+    JOIN sla_policy policy ON policy.priority = $6
     RETURNING ticket_id`,
     [
       title,
@@ -136,6 +158,10 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
       JSON.stringify(extra_fields || {})
     ]
   );
+
+  if (!insertResult.rows[0]) {
+    throw new Error(`No SLA policy exists for ${priority} priority.`);
+  }
 
   const ticketId = insertResult.rows[0].ticket_id;
   const fullTicket = await getTicketById(ticketId);
@@ -227,7 +253,14 @@ export const getTickets = async (
     FROM ticket t
     ${TICKET_JOINS}
     ${whereClause}
-    ORDER BY t.created_at DESC
+    ORDER BY
+      CASE
+        WHEN t.resolved_at IS NULL AND t.resolution_due_at < NOW() THEN 0
+        WHEN t.resolved_at > t.resolution_due_at THEN 0
+        ELSE 1
+      END,
+      t.resolution_due_at ASC NULLS LAST,
+      t.created_at DESC
     LIMIT $${paramIndex++} OFFSET $${paramIndex++}
   `;
   values.push(limit, offset);
@@ -303,75 +336,173 @@ export const getTicketById = async (
   return ticket;
 };
 
+export interface TicketEvent {
+  event_id: number;
+  ticket_id: number;
+  actor_id: string | null;
+  actor_name?: string | null;
+  event_type: string;
+  body: string;
+  metadata: Record<string, unknown>;
+  created_at: Date;
+}
+
+export const getTicketEvents = async (ticketId: number): Promise<TicketEvent[]> => {
+  const result = await pool.query(
+    `SELECT e.event_id, e.ticket_id, e.actor_id, e.event_type, e.body, e.metadata, e.created_at,
+            TRIM(CONCAT(u.name, ' ', u.surname)) AS actor_name
+     FROM ticket_event e
+     LEFT JOIN users u ON e.actor_id = u.user_id::TEXT
+     WHERE e.ticket_id = $1
+     ORDER BY e.created_at ASC, e.event_id ASC`,
+    [ticketId]
+  );
+  return result.rows as TicketEvent[];
+};
+
 export const updateTicket = async (
   ticketId: number,
-  updateData: UpdateTicketDto
+  updateData: UpdateTicketDto,
+  currentUser: User
 ): Promise<Ticket | null> => {
+  const client = await pool.connect();
   const fields: string[] = [];
   const values: any[] = [];
   let paramIndex = 1;
+  let transactionStarted = false;
 
-  if (updateData.title !== undefined) {
-    fields.push(`title = $${paramIndex++}`);
-    values.push(updateData.title);
-  }
-  if (updateData.description !== undefined) {
-    fields.push(`description = $${paramIndex++}`);
-    values.push(updateData.description);
-  }
-  if (updateData.priority !== undefined) {
-    fields.push(`ticket_priority = $${paramIndex++}`);
-    values.push(updateData.priority);
-  }
-  if (updateData.status !== undefined) {
-    fields.push(`ticket_status = $${paramIndex++}`);
-    values.push(updateData.status);
-  }
-  if (updateData.department_id !== undefined) {
-    fields.push(`ticket_department_id = $${paramIndex++}`);
-    values.push(updateData.department_id);
-  }
-  if (updateData.category_id !== undefined) {
-    fields.push(`ticket_category_id = $${paramIndex++}`);
-    values.push(updateData.category_id);
-  }
-  if (updateData.request_type_id !== undefined) {
-    fields.push(`ticket_request_type_id = $${paramIndex++}`);
-    values.push(updateData.request_type_id);
-  }
-  if (updateData.assignee_id !== undefined) {
-    fields.push(`assignee_id = $${paramIndex++}`);
-    values.push(updateData.assignee_id);
-  }
-  if (updateData.step !== undefined) {
-    fields.push(`step = $${paramIndex++}`);
-    values.push(updateData.step);
-  }
-  if (updateData.extra_fields !== undefined) {
-    fields.push(`extra_fields = $${paramIndex++}::jsonb`);
-    values.push(JSON.stringify(updateData.extra_fields || {}));
-  }
+  try {
+    await client.query("BEGIN");
+    transactionStarted = true;
+    const existingResult = await client.query(
+      `SELECT ticket_priority, ticket_status, assignee_id
+       FROM ticket
+       WHERE ticket_id = $1 AND deleted_at IS NULL
+       FOR UPDATE`,
+      [ticketId]
+    );
+    if (!existingResult.rows[0]) {
+      await client.query("ROLLBACK");
+      transactionStarted = false;
+      return null;
+    }
 
-  if (fields.length === 0) {
+    const existingTicket = existingResult.rows[0];
+    const priorityChanged =
+      updateData.priority !== undefined &&
+      updateData.priority !== existingTicket.ticket_priority;
+
+    if (updateData.title !== undefined) {
+      fields.push(`title = $${paramIndex++}`);
+      values.push(updateData.title);
+    }
+    if (updateData.description !== undefined) {
+      fields.push(`description = $${paramIndex++}`);
+      values.push(updateData.description);
+    }
+    if (updateData.priority !== undefined) {
+      fields.push(`ticket_priority = $${paramIndex++}`);
+      values.push(updateData.priority);
+    }
+    if (updateData.status !== undefined) {
+      fields.push(`ticket_status = $${paramIndex++}`);
+      values.push(updateData.status);
+      if (updateData.status === "Resolved") {
+        fields.push("resolved_at = COALESCE(resolved_at, NOW())");
+      }
+    }
+    if (updateData.department_id !== undefined) {
+      fields.push(`ticket_department_id = $${paramIndex++}`);
+      values.push(updateData.department_id);
+    }
+    if (updateData.category_id !== undefined) {
+      fields.push(`ticket_category_id = $${paramIndex++}`);
+      values.push(updateData.category_id);
+    }
+    if (updateData.request_type_id !== undefined) {
+      fields.push(`ticket_request_type_id = $${paramIndex++}`);
+      values.push(updateData.request_type_id);
+    }
+    if (updateData.assignee_id !== undefined) {
+      fields.push(`assignee_id = $${paramIndex++}`);
+      values.push(updateData.assignee_id);
+      if (
+        currentUser.role === "Agent" &&
+        !existingTicket.assignee_id &&
+        String(updateData.assignee_id) === String(currentUser.user_id)
+      ) {
+        fields.push("first_response_at = COALESCE(first_response_at, NOW())");
+      }
+    }
+    if (updateData.step !== undefined) {
+      fields.push(`step = $${paramIndex++}`);
+      values.push(updateData.step);
+    }
+    if (updateData.extra_fields !== undefined) {
+      fields.push(`extra_fields = $${paramIndex++}::jsonb`);
+      values.push(JSON.stringify(updateData.extra_fields || {}));
+    }
+
+    if (priorityChanged) {
+      const policyResult = await client.query(
+        `SELECT first_response_minutes, resolution_minutes
+         FROM sla_policy
+         WHERE priority = $1`,
+        [updateData.priority]
+      );
+      const policy = policyResult.rows[0];
+      if (!policy) {
+        throw new Error(`No SLA policy exists for ${updateData.priority} priority.`);
+      }
+
+      fields.push(`first_response_target_minutes = $${paramIndex++}`);
+      values.push(policy.first_response_minutes);
+      fields.push(`resolution_target_minutes = $${paramIndex++}`);
+      values.push(policy.resolution_minutes);
+      fields.push(`first_response_due_at = NOW() + ($${paramIndex++} * INTERVAL '1 minute')`);
+      values.push(policy.first_response_minutes);
+      fields.push(`resolution_due_at = NOW() + ($${paramIndex++} * INTERVAL '1 minute')`);
+      values.push(policy.resolution_minutes);
+    }
+
+    if (fields.length > 0) {
+      fields.push("updated_at = NOW()");
+      values.push(ticketId);
+      await client.query(
+        `UPDATE ticket
+         SET ${fields.join(", ")}
+         WHERE ticket_id = $${paramIndex}`,
+        values
+      );
+    }
+
+    if (priorityChanged) {
+      await client.query(
+        `INSERT INTO ticket_event (ticket_id, actor_id, event_type, body, metadata)
+         VALUES ($1, $2, 'priority_changed', $3, $4::jsonb)`,
+        [
+          ticketId,
+          String(currentUser.user_id),
+          `changed priority from ${existingTicket.ticket_priority} to ${updateData.priority}; SLA deadlines recalculated.`,
+          JSON.stringify({
+            oldPriority: existingTicket.ticket_priority,
+            newPriority: updateData.priority
+          })
+        ]
+      );
+    }
+
+    await client.query("COMMIT");
+    transactionStarted = false;
     return getTicketById(ticketId);
+  } catch (error) {
+    if (transactionStarted) {
+      await client.query("ROLLBACK");
+    }
+    throw error;
+  } finally {
+    client.release();
   }
-
-  fields.push(`updated_at = NOW()`);
-  values.push(ticketId);
-
-  const updateQuery = `
-    UPDATE ticket
-    SET ${fields.join(", ")}
-    WHERE ticket_id = $${paramIndex}
-    RETURNING ticket_id
-  `;
-
-  const result = await pool.query(updateQuery, values);
-  if (result.rowCount === 0) {
-    return null;
-  }
-
-  return getTicketById(ticketId);
 };
 
 export interface RerouteTicketResult {
@@ -724,10 +855,11 @@ export const assignTicket = async (
       `UPDATE ticket
        SET assignee_id = $1,
            ticket_status = $2,
+           first_response_at = CASE WHEN $4::BOOLEAN THEN COALESCE(first_response_at, NOW()) ELSE first_response_at END,
            step = CASE WHEN step = 0 THEN 1 ELSE step END,
            updated_at = NOW()
        WHERE ticket_id = $3`,
-      [resolvedAssigneeId, newStatus, ticketId]
+      [resolvedAssigneeId, newStatus, ticketId, currentUser.role === "Agent"]
     );
 
     await client.query("COMMIT");
@@ -879,14 +1011,35 @@ export const addComment = async (
   }
 
   // Insert comment
-  const insertResult = await pool.query(
-    `INSERT INTO comment (ticket_id, author_id, body, is_internal, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, NOW(), NOW())
-     RETURNING comment_id, ticket_id, author_id, body, is_internal, created_at, updated_at`,
-    [ticketId, currentUser.user_id, trimmedBody, isInternal]
-  );
+  const client = await pool.connect();
+  let newComment: TicketComment;
+  try {
+    await client.query("BEGIN");
+    const insertResult = await client.query(
+      `INSERT INTO comment (ticket_id, author_id, body, is_internal, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, NOW(), NOW())
+       RETURNING comment_id, ticket_id, author_id, body, is_internal, created_at, updated_at`,
+      [ticketId, currentUser.user_id, trimmedBody, isInternal]
+    );
+    newComment = insertResult.rows[0] as TicketComment;
 
-  const newComment = insertResult.rows[0];
+    if (!isInternal && currentUser.role !== "Employee") {
+      await client.query(
+        `UPDATE ticket
+         SET first_response_at = COALESCE(first_response_at, NOW())
+         WHERE ticket_id = $1`,
+        [ticketId]
+      );
+    }
+
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+
   newComment.author_name = `${currentUser.name} ${currentUser.surname || ""}`.trim();
   newComment.author_email = currentUser.email;
   newComment.author_role = currentUser.role;
@@ -1232,8 +1385,13 @@ export const updateTicketStatus = async (
   }
 
   await pool.query(
-    "UPDATE ticket SET ticket_status = $1, step = COALESCE($2, step), updated_at = NOW() WHERE ticket_id = $3",
-    [newStatus, nextStep, ticketId]
+    `UPDATE ticket
+     SET ticket_status = $1,
+         step = COALESCE($2, step),
+         resolved_at = CASE WHEN $4::BOOLEAN THEN COALESCE(resolved_at, NOW()) ELSE resolved_at END,
+         updated_at = NOW()
+     WHERE ticket_id = $3`,
+    [newStatus, nextStep, ticketId, newStatus === "Resolved"]
   );
 
   const updatedTicket = await getTicketById(ticketId, currentUser.role, false);
