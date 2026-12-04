@@ -29,6 +29,7 @@ import Categories from "../pages/systemAdmin/Categories";
 import EmployeeTicketDetail from "../pages/employee/EmployeeTicketDetail";
 import ResolvedByMe from "../pages/agent/ResolvedByMe";
 import Sla from "../pages/systemAdmin/Sla";
+import AgentProfile from "../components/AgentHome/AgentProfile";
 
 const AppRouter = () => {
   return (
@@ -59,9 +60,11 @@ const AppRouter = () => {
             <Route path="assigned-tickets" />
             <Route path="resolved-by-me" element={<ResolvedByMe />} />
             <Route path="tickets/:id" element={<TicketInbox />} />
-            <Route path="profile" element={<UserProfile />} />
+            <Route path="profile" element={<AgentProfile />} />
+            <Route path = "agent-profile" element={<UserProfile />} />
           </Route>
         </Route>
+
 
         {/* Protected Department Lead Routes */}
         <Route element={<ProtectedRoute allowedRoles={["Department Lead"]} />}>
