@@ -7,14 +7,6 @@ import { Badge } from "#components/ui/badge";
 import { Button } from "#components/ui/button";
 import { Checkbox } from "#components/ui/checkbox";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "#components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -22,13 +14,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "#components/ui/dropdown-menu";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "#components/ui/select";
 import {
   Table,
   TableBody,
@@ -38,19 +23,17 @@ import {
   TableRow,
 } from "#components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
-import { Textarea } from "#components/ui/textarea";
 import { useAuth } from "#context/AuthContext";
 import {
   assignTicket,
   fetchAgents,
-  fetchTicketMoveOptions,
   fetchTickets,
   rerouteTicket,
   updateTicket,
-  type TicketMoveDepartment,
+  type TicketMovePayload,
 } from "../../services/ticketService";
-import type { Category } from "../../services/categoryService";
 import type { AgentUser, Ticket as ApiTicket, TicketPriority } from "#types/ticket.types";
+import { MoveTicketDialog } from "#components/MoveTicket";
 
 type TabName = "unassigned" | "open" | "waiting" | "pending" | "resolved";
 
@@ -184,13 +167,7 @@ export default function TicketQueue() {
   const [activeTab, setActiveTab] = useState<TabName>("unassigned");
   const [selected, setSelected] = useState<number[]>([]);
 
-  // Move department dialog state
-  const [moveOpen, setMoveOpen] = useState(false);
-  const [departments, setDepartments] = useState<TicketMoveDepartment[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [targetDeptId, setTargetDeptId] = useState<string>("");
-  const [targetCatId, setTargetCatId] = useState<string>("");
-  const [moveReason, setMoveReason] = useState("");
+  const [ticketToMove, setTicketToMove] = useState<ApiTicket | null>(null);
 
   const deptId = user?.department_id ?? undefined;
 
@@ -212,7 +189,13 @@ export default function TicketQueue() {
   }, [deptId]);
 
   useEffect(() => {
-    loadData();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return loadData();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadData]);
 
   const openCounts = useMemo(() => {
@@ -280,41 +263,18 @@ export default function TicketQueue() {
     }
   }
 
-  async function openMoveDialog() {
-    setMoveOpen(true);
-    setTargetDeptId("");
-    setTargetCatId("");
-    setMoveReason("");
-    try {
-      const opts = await fetchTicketMoveOptions();
-      setDepartments(opts.departments || []);
-      setCategories(opts.categories || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load departments.");
-    }
-  }
-
-  async function handleBulkMove() {
-    if (!targetDeptId || !targetCatId || selected.length === 0) return;
+  async function handleMove(payload: TicketMovePayload) {
     try {
       setBusy(true);
       setError(null);
-      await Promise.all(
-        selected.map((ticketId) =>
-          rerouteTicket({
-            ticketId,
-            departmentId: Number(targetDeptId),
-            categoryId: Number(targetCatId),
-            reason: moveReason.trim() || "Rerouted by Department Lead",
-            message: moveReason.trim() || "",
-          })
-        )
-      );
-      setMoveOpen(false);
-      setSelected([]);
+      await rerouteTicket(payload);
+      setTicketToMove(null);
+      const movedTicketId = Number(String(payload.ticketId).replace(/^HD-/i, ""));
+      setSelected((current) => current.filter((id) => id !== movedTicketId));
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to move ticket(s).");
+      if (err instanceof Error) throw err;
+      throw new Error("Failed to move ticket.", { cause: err });
     } finally {
       setBusy(false);
     }
@@ -343,11 +303,6 @@ export default function TicketQueue() {
     a.click();
     URL.revokeObjectURL(url);
   }
-
-  const filteredCategories = useMemo(
-    () => categories.filter((c) => String(c.category_department_id) === targetDeptId),
-    [categories, targetDeptId]
-  );
 
   const deptName = user?.department_name || tickets[0]?.department_name || "Department";
 
@@ -419,24 +374,17 @@ export default function TicketQueue() {
               Set priority <ChevronDown className="ml-1 size-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuLabel>Priority</DropdownMenuLabel>
-              {(["High", "Medium", "Low"] as TicketPriority[]).map((p) => (
-                <DropdownMenuItem key={p} onClick={() => bulkSetPriority(p)}>
-                  {p}
-                </DropdownMenuItem>
-              ))}
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Priority</DropdownMenuLabel>
+                {(["Urgent", "High", "Medium", "Low"] as TicketPriority[]).map((p) => (
+                  <DropdownMenuItem key={p} onClick={() => bulkSetPriority(p)}>
+                    {p}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy}
-            onClick={openMoveDialog}
-            className="text-white hover:bg-white/10 hover:text-white"
-          >
-            Move department
-          </Button>
         </div>
       )}
 
@@ -461,19 +409,20 @@ export default function TicketQueue() {
               <TableHead>SLA</TableHead>
               <TableHead>Age</TableHead>
               <TableHead>Assignee</TableHead>
+              <TableHead>Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading && tickets.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={9} className="py-10 text-center text-sm text-muted-foreground">
                   Loading tickets…
                 </TableCell>
               </TableRow>
             ) : visible.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={9}
                   className="py-10 text-center text-sm text-muted-foreground"
                 >
                   No tickets in this tab.
@@ -548,6 +497,18 @@ export default function TicketQueue() {
                         <ChevronDown className="ml-1 size-3" />
                       </AssignMenu>
                     </TableCell>
+                    <TableCell>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy || t.ticket_department_id == null}
+                        onClick={() => setTicketToMove(t)}
+                        aria-label={`Move HD-${t.ticket_id} to another department`}
+                      >
+                        Move
+                      </Button>
+                    </TableCell>
                   </TableRow>
                 );
               })
@@ -556,79 +517,22 @@ export default function TicketQueue() {
         </Table>
       </div>
 
-      {/* Move department dialog */}
-      <Dialog open={moveOpen} onOpenChange={setMoveOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Move {selected.length} ticket(s) to another department</DialogTitle>
-            <DialogDescription>
-              Select the destination department and category. Existing assignees will be cleared.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Department</label>
-              <Select
-                value={targetDeptId}
-                onValueChange={(v) => {
-                  setTargetDeptId(v ?? "");
-                  setTargetCatId("");
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select department" />
-                </SelectTrigger>
-                <SelectContent>
-                  {departments.map((d) => (
-                    <SelectItem key={d.department_id} value={String(d.department_id)}>
-                      {d.department_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Category</label>
-              <Select
-                value={targetCatId}
-                onValueChange={(v) => setTargetCatId(v ?? "")}
-                disabled={!targetDeptId}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select category" />
-                </SelectTrigger>
-                <SelectContent>
-                  {filteredCategories.map((c) => (
-                    <SelectItem key={c.category_id} value={String(c.category_id)}>
-                      {c.category_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium">Reason (optional)</label>
-              <Textarea
-                rows={3}
-                value={moveReason}
-                onChange={(e) => setMoveReason(e.target.value)}
-                placeholder="Why is this being rerouted?"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setMoveOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!targetDeptId || !targetCatId || busy}
-              onClick={handleBulkMove}
-            >
-              {busy ? "Moving…" : "Move tickets"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {ticketToMove && (
+        <MoveTicketDialog
+          open={ticketToMove !== null}
+          onOpenChange={(open) => {
+            if (!open && !busy) setTicketToMove(null);
+          }}
+          ticket={{
+            id: `HD-${ticketToMove.ticket_id}`,
+            subject: ticketToMove.title,
+            departmentId: ticketToMove.ticket_department_id,
+            department: ticketToMove.department_name || deptName,
+            requesterName: ticketToMove.requester_name || "there",
+          }}
+          onMove={handleMove}
+        />
+      )}
     </div>
   );
 }
