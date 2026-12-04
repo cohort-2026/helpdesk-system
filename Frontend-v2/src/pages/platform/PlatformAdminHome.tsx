@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useUsers } from "@/context/UsersContext";
 import { ShieldHalf } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -121,6 +122,20 @@ export default function PlatformAdminHome({
   notificationCount,
   onViewAllAuditLog,
 }: Partial<PlatformAdminHomeProps>) {
+  const { users } = useUsers();
+
+  // LIVE COUNT - counts whatever is in the list right now
+  const liveSystemAdmins = users.filter((u: any) =>
+    String(u.role || u.userType || u.type || "")
+      .toLowerCase()
+      .includes("system"),
+  ).length;
+
+  const liveStats = {
+    ...stats,
+    systemAdmins: liveSystemAdmins,
+    totalUsers: users.length,
+  };
   return (
     <div className="min-h-screen bg-background text-foreground">
       <main className="flex-1 overflow-y-auto px-8 py-7">
@@ -148,22 +163,22 @@ export default function PlatformAdminHome({
           <StatCard
             highlight
             label="System admins"
-            value={stats.systemAdmins}
+            value={liveStats.systemAdmins}
             note={stats.systemAdminsNote}
           />
           <StatCard
             label="Total users"
-            value={stats.totalUsers}
+            value={liveStats.totalUsers}
             note={stats.totalUsersNote}
           />
           <StatCard
             label="Tickets this month"
-            value={stats.ticketsThisMonth}
+            value={liveStats.ticketsThisMonth}
             note={stats.ticketsNote}
           />
           <StatCard
             label="Uptime (30 days)"
-            value={`${stats.uptimePercent}%`}
+            value={`${liveStats.uptimePercent}%`}
             note={stats.uptimeNote}
           />
         </section>
