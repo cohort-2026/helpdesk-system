@@ -61,8 +61,10 @@ const AppRouter = () => {
             <Route path="resolved-by-me" element={<ResolvedByMe />} />
             <Route path="tickets/:id" element={<TicketInbox />} />
             <Route path="profile" element={<AgentProfile />} />
+            <Route path = "agent-profile" element={<UserProfile />} />
           </Route>
         </Route>
+
 
         {/* Protected Department Lead Routes */}
         <Route element={<ProtectedRoute allowedRoles={["Department Lead"]} />}>
