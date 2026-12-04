@@ -24,6 +24,7 @@ export function TicketConversationPane({
   ticket,
   timeline,
   commentsLoading = false,
+  timelineError,
   agentName,
   agentInitials,
   onSetStatus,
@@ -33,6 +34,7 @@ export function TicketConversationPane({
   ticket: Ticket;
   timeline: TimelineItem[];
   commentsLoading?: boolean;
+  timelineError?: string | null;
   agentName: string;
   agentInitials: string;
   onSetStatus: (status: Status) => void;
@@ -131,6 +133,11 @@ export function TicketConversationPane({
 
       {/* ---------- Messages ---------- */}
       <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        {timelineError && (
+          <p className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700" role="alert">
+            {timelineError}
+          </p>
+        )}
         {commentsLoading ? (
           <div className="space-y-3 animate-pulse">
             {[1, 2, 3].map((i) => (

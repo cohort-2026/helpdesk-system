@@ -6,11 +6,11 @@ import { TicketListPane } from "#components/TicketInbox/Ticket-List-Pane"
 import { TicketConversationPane } from "#components/TicketInbox/Ticket-conversation-pane"
 import { TicketPropertiesPane } from "#components/TicketInbox/Ticket-properties-pane"
 import type { Status, Ticket, TimelineItem } from "../components/TicketInbox/ticket-data"
-import { PRIORITY_LABEL } from "../components/TicketInbox/ticket-data"
+import { getResolutionSla } from "@/lib/sla"
 import { useAuth } from "#context/AuthContext"
 import { useTickets } from "#hooks/useTickets"
 import * as ticketService from "../services/ticketService"
-import type { Ticket as ApiTicket, TicketComment } from "../types/ticket.types"
+import type { Ticket as ApiTicket, TicketComment, TicketEvent } from "../types/ticket.types"
 
 /* ------------------------------------------------------------------
    ADAPTERS — convert API shapes to the shapes the pane components expect
@@ -19,6 +19,7 @@ import type { Ticket as ApiTicket, TicketComment } from "../types/ticket.types"
 /** Map API TicketPriority → PriorityBadge Priority */
 function toPriority(p: string): Priority {
   switch (p) {
+    case "Urgent": return "urgent"
     case "High":   return "high"
     case "Medium": return "medium"
     case "Low":    return "low"
@@ -50,6 +51,7 @@ function toUiTicket(t: ApiTicket): Ticket {
     "bg-fuchsia-600", "bg-teal-600", "bg-pink-600", "bg-green-600",
   ]
   const colour = AVATAR_COLOURS[name.charCodeAt(0) % AVATAR_COLOURS.length]
+  const resolutionSla = getResolutionSla(t)
   const assigneeInitials = assigneeName
     ?.split(/\s+/)
     .map((word) => word[0]?.toUpperCase() ?? "")
@@ -78,8 +80,15 @@ function toUiTicket(t: ApiTicket): Ticket {
     category:      t.category_name ?? t.request_type_name ?? "—",
     priority:      toPriority(t.ticket_priority),
     status:        toUiStatus(t.ticket_status),
-    sla:           "due",   // SLA state derived below in slaOf (ticket-data.ts uses this field)
-    slaText:       "",      // unused when slaOf is computed from status
+    sla:           resolutionSla.state,
+    slaText:       resolutionSla.text,
+    firstResponseDueAt: t.first_response_due_at,
+    resolutionDueAt: t.resolution_due_at,
+    firstResponseAt: t.first_response_at,
+    resolvedAt: t.resolved_at,
+    firstResponseTargetMinutes: t.first_response_target_minutes,
+    resolutionTargetMinutes: t.resolution_target_minutes,
+    dueSoonPercent: t.sla_due_soon_percent,
     tags:          [],
     created,
   }
@@ -107,7 +116,7 @@ function commentToTimeline(c: TicketComment): TimelineItem {
 
   return {
     kind:     "reply",
-    id:       String(c.comment_id),
+    id:       `comment-${c.comment_id}`,
     author:   name,
     initials,
     colour,
@@ -115,7 +124,32 @@ function commentToTimeline(c: TicketComment): TimelineItem {
     body:     c.body,
     time,
     internal: c.is_internal,
+    occurredAt: c.created_at,
   }
+}
+
+function eventToTimeline(event: TicketEvent): TimelineItem {
+  const time = new Date(event.created_at).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  })
+  return {
+    kind: "event",
+    id: `event-${event.event_id}`,
+    text: `${event.actor_name || "Support staff"} ${event.body}`,
+    time,
+    occurredAt: event.created_at,
+  }
+}
+
+function buildTimeline(comments: TicketComment[], events: TicketEvent[]): TimelineItem[] {
+  return [...comments.map(commentToTimeline), ...events.map(eventToTimeline)].sort(
+    (a, b) => (a.occurredAt || "").localeCompare(b.occurredAt || ""),
+  )
+}
+
+function sortTimeline(items: TimelineItem[]): TimelineItem[] {
+  return items.sort((a, b) => (a.occurredAt || "").localeCompare(b.occurredAt || ""))
 }
 
 /* ------------------------------------------------------------------
@@ -205,25 +239,38 @@ export default function TicketInbox() {
   /* ---- Timeline state (server comments + local optimistic additions) ---- */
   const [timelines, setTimelines] = useState<Record<string, TimelineItem[]>>({})
   const [commentsLoading, setCommentsLoading] = useState(false)
+  const [timelineError, setTimelineError] = useState<string | null>(null)
+  const refreshTimeline = useCallback(async (ticketId: number, ticketKey: string) => {
+    const [comments, events] = await Promise.all([
+      ticketService.fetchTicketComments(ticketId),
+      ticketService.fetchTicketEvents(ticketId),
+    ])
+    const serverTimeline = buildTimeline(comments, events)
+    setTimelines((prev) => {
+      const localItems = (prev[ticketKey] ?? []).filter((item) =>
+        item.kind === "event"
+          ? !item.id.startsWith("event-")
+          : !item.id.startsWith("comment-"),
+      )
+      return { ...prev, [ticketKey]: sortTimeline([...serverTimeline, ...localItems]) }
+    })
+    setTimelineError(null)
+  }, [])
 
   // Load comments whenever the selected ticket changes
   useEffect(() => {
     if (!apiTicketId) return
 
     setCommentsLoading(true)
-    ticketService
-      .fetchTicketComments(apiTicketId)
-      .then((comments) => {
-        setTimelines((prev) => ({
-          ...prev,
-          [(activeTicket?.id || normalizedId)!]: comments.map(commentToTimeline),
-        }))
-      })
-      .catch(() => {
-        // Keep existing optimistic entries on error
+    refreshTimeline(apiTicketId, (activeTicket?.id || normalizedId)!)
+      .catch((error: unknown) => {
+        console.error("Failed to load ticket timeline", error)
+        setTimelineError(
+          error instanceof Error ? error.message : "Failed to load ticket timeline.",
+        )
       })
       .finally(() => setCommentsLoading(false))
-  }, [apiTicketId, normalizedId])
+  }, [apiTicketId, normalizedId, refreshTimeline])
 
   /* ---- Local timeline helpers ---- */
   const addToTimeline = (ticketId: string, item: TimelineItem) =>
@@ -237,6 +284,7 @@ export default function TicketInbox() {
     id:   crypto.randomUUID(),
     text,
     time: timeNow(),
+    occurredAt: new Date().toISOString(),
   })
 
   /* ---- Status change — calls API then refreshes list ---- */
@@ -262,17 +310,18 @@ export default function TicketInbox() {
       }))
 
       try {
-        await ticketService.updateTicketStatus(apiTicketId, apiStatus)
+        const updatedTicket = await ticketService.updateTicketStatus(apiTicketId, apiStatus)
         refetch()
         if (singleTicket) {
-          setSingleTicket((prev) => prev ? { ...prev, status } : null)
+          setSingleTicket(toUiTicket(updatedTicket))
         }
+        await refreshTimeline(apiTicketId, activeTicket.id)
       } catch {
         // If API call fails the UI shows the event but refetch will reconcile
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeTicket, apiTicketId, agentName, singleTicket],
+    [activeTicket, apiTicketId, agentName, singleTicket, refreshTimeline, refetch],
   )
 
   /* ---- Priority change — calls API then refreshes list ---- */
@@ -281,30 +330,24 @@ export default function TicketInbox() {
       if (!activeTicket || priority === activeTicket.priority || !apiTicketId) return
 
       const apiPriority =
-        priority === "urgent" ? "High"
+        priority === "urgent" ? "Urgent"
         : priority === "high"   ? "High"
         : priority === "medium" ? "Medium"
         : "Low"
 
-      addToTimeline(
-        activeTicket.id,
-        makeEvent(
-          `${agentName} changed priority ${PRIORITY_LABEL[activeTicket.priority]} → ${PRIORITY_LABEL[priority]}`,
-        ),
-      )
-
       try {
-        await ticketService.updateTicket(apiTicketId, { priority: apiPriority })
+        const updatedTicket = await ticketService.updateTicket(apiTicketId, { priority: apiPriority })
         refetch()
         if (singleTicket) {
-          setSingleTicket((prev) => prev ? { ...prev, priority } : null)
+          setSingleTicket(toUiTicket(updatedTicket))
         }
+        await refreshTimeline(apiTicketId, activeTicket.id)
       } catch (err) {
         console.error("Failed to update priority", err)
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeTicket, apiTicketId, agentName, singleTicket],
+    [activeTicket, apiTicketId, singleTicket, refreshTimeline, refetch],
   )
 
   /* ---- Send reply / internal note — calls API ---- */
@@ -323,6 +366,7 @@ export default function TicketInbox() {
         body:     text,
         time:     timeNow(),
         internal,
+        occurredAt: new Date().toISOString(),
       }
       addToTimeline(activeTicket.id, optimisticItem)
       if (setWaiting) await setStatus("Waiting on employee")
@@ -336,12 +380,17 @@ export default function TicketInbox() {
             item.id === optimisticItem.id ? commentToTimeline(saved) : item,
           ),
         }))
+        refetch()
+        if (singleTicket) {
+          const updatedTicket = await ticketService.fetchTicketById(apiTicketId)
+          setSingleTicket(toUiTicket(updatedTicket))
+        }
       } catch {
         // Keep optimistic entry visible even if save fails
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeTicket, apiTicketId, agentName, agentInitials, setStatus],
+    [activeTicket, apiTicketId, agentName, agentInitials, setStatus, singleTicket, refetch],
   )
 
   const moveTicket = useCallback(
@@ -372,6 +421,7 @@ export default function TicketInbox() {
             ticket={activeTicket}
             timeline={timelines[activeTicket.id] ?? []}
             commentsLoading={commentsLoading}
+            timelineError={timelineError}
             agentName={agentName}
             agentInitials={agentInitials}
             onSetStatus={setStatus}

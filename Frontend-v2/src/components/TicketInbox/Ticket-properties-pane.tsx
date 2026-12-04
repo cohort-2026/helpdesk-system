@@ -1,9 +1,10 @@
-import { Check, ChevronDown } from "lucide-react"
+import { ChevronDown } from "lucide-react"
 import { Avatar, AvatarFallback } from "#components/ui/avatar"
 import { Badge } from "#components/ui/badge"
 import { PriorityBadge, type Priority } from "#components/AgentHome/prioritybadge"
 import { SlaChip } from "#components/AgentHome/sla-chip"
-import { PRIORITY_LABEL, slaOf, type Status, type Ticket } from "./ticket-data"
+import { getSlaClock, useSlaNow } from "@/lib/sla"
+import { PRIORITY_LABEL, type Status, type Ticket } from "./ticket-data"
 
 const STATUS_STYLE: Record<Status, { badge: string; dot: string }> = {
   Open: { badge: "border-blue-200 bg-blue-50 text-blue-700", dot: "bg-blue-500" },
@@ -48,7 +49,21 @@ export function TicketPropertiesPane({
   onChangeStatus?: (status: Status) => void
 }) {
   const status = STATUS_STYLE[ticket.status] || STATUS_STYLE.Open
-  const sla = slaOf(ticket)
+  const now = useSlaNow()
+  const firstResponseSla = getSlaClock(
+    ticket.firstResponseDueAt,
+    ticket.firstResponseAt,
+    ticket.firstResponseTargetMinutes,
+    ticket.dueSoonPercent ?? 25,
+    now,
+  )
+  const resolutionSla = getSlaClock(
+    ticket.resolutionDueAt,
+    ticket.resolvedAt,
+    ticket.resolutionTargetMinutes,
+    ticket.dueSoonPercent ?? 25,
+    now,
+  )
 
   return (
     <aside className="flex w-64 shrink-0 flex-col overflow-y-auto border-l bg-white p-4">
@@ -115,12 +130,10 @@ export function TicketPropertiesPane({
 
       <Section title="SLA">
         <Row label="First response">
-          <Badge variant="outline" className="h-5 gap-1 rounded-[4px] border-emerald-300 bg-emerald-50 px-1.5 py-0 text-[10px] text-emerald-700">
-            <Check className="size-3" /> Met 48m
-          </Badge>
+          <SlaChip state={firstResponseSla.state}>{firstResponseSla.text}</SlaChip>
         </Row>
         <Row label="Resolution">
-          <SlaChip state={sla.state}>{sla.text}</SlaChip>
+          <SlaChip state={resolutionSla.state}>{resolutionSla.text}</SlaChip>
         </Row>
       </Section>
 

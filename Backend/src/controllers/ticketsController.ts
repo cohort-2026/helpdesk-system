@@ -57,7 +57,6 @@ export const createTicket = async (req: Request, res: Response) => {
   const {
     title,
     description,
-    priority,
     status,
     department_id,
     ticket_department_id,
@@ -85,16 +84,8 @@ export const createTicket = async (req: Request, res: Response) => {
     errors.push("Description must be a string.");
   }
 
-  // Priority validation - employees are not allowed to set priority (set by agent)
-  let validatedPriority: TicketPriority = "Low";
-  if (user.role !== "Employee" && priority !== undefined && priority !== null) {
-    const norm = normalizePriority(String(priority));
-    if (!norm) {
-      errors.push(`Priority must be one of: ${VALID_PRIORITIES.join(", ")}.`);
-    } else {
-      validatedPriority = norm;
-    }
-  }
+  // Priority is derived from the selected category for newly created tickets.
+  let validatedPriority: TicketPriority = "Medium";
 
   // Status validation (default 'Open')
   let validatedStatus: TicketStatus = "Open";
@@ -180,13 +171,12 @@ export const createTicket = async (req: Request, res: Response) => {
         return res.status(400).json({ message: "Category not found with the provided ID." });
       }
 
-      if (priority === undefined || priority === null) {
-        const categoryPriority = String(category.default_priority || "normal").toLowerCase();
-        validatedPriority =
-          categoryPriority === "low" ? "Low"
-          : categoryPriority === "high" || categoryPriority === "urgent" ? "High"
-          : "Medium";
-      }
+      const categoryPriority = String(category.default_priority || "normal").toLowerCase();
+      validatedPriority =
+        categoryPriority === "low" ? "Low"
+        : categoryPriority === "urgent" ? "Urgent"
+        : categoryPriority === "high" ? "High"
+        : "Medium";
 
       if ((status === undefined || status === null) && category.needs_approval) {
         validatedStatus = "Pending approval";
@@ -468,6 +458,15 @@ export const updateTicket = async (req: Request, res: Response) => {
       assignee_id
     } = req.body;
 
+    if (
+      priority !== undefined &&
+      !["Agent", "Department Lead"].includes(user.role)
+    ) {
+      return res.status(403).json({
+        message: "Only agents and department leads can change ticket priority."
+      });
+    }
+
     const errors: string[] = [];
     const updateData: UpdateTicketDto = {};
 
@@ -610,7 +609,7 @@ export const updateTicket = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Validation failed", errors });
     }
 
-    const updatedTicket = await ticketService.updateTicket(ticketId, updateData);
+    const updatedTicket = await ticketService.updateTicket(ticketId, updateData, user);
     return res.status(200).json({ message: "Ticket updated successfully", ticket: updatedTicket });
   } catch (error) {
     return handleError(res, error);
@@ -761,6 +760,32 @@ export const getComments = async (req: Request, res: Response) => {
     return res.status(result.statusCode).json({
       comments: result.comments
     });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+export const getTicketEvents = async (req: Request, res: Response) => {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ message: "Not authenticated" });
+  }
+  if (user.role === "Employee") {
+    return res.status(403).json({ message: "Ticket events are only available to support staff." });
+  }
+
+  const ticketId = parsePositiveInteger(req.params.ticket_id);
+  if (!ticketId) {
+    return res.status(400).json({ message: "Invalid ticket ID." });
+  }
+
+  try {
+    const ticket = await ticketService.getTicketById(ticketId, user.role, false);
+    if (!ticket) {
+      return res.status(404).json({ message: "Ticket not found." });
+    }
+    const events = await ticketService.getTicketEvents(ticketId);
+    return res.status(200).json({ events });
   } catch (error) {
     return handleError(res, error);
   }

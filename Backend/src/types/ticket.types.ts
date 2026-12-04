@@ -1,7 +1,7 @@
-export type TicketPriority = "High" | "Medium" | "Low";
+export type TicketPriority = "Urgent" | "High" | "Medium" | "Low";
 export type TicketStatus = "Open" | "In progress" | "Pending approval" | "Resolved" | "Closed" | "Cancelled" | "Waiting on employee";
 
-export const VALID_PRIORITIES: TicketPriority[] = ["High", "Medium", "Low"];
+export const VALID_PRIORITIES: TicketPriority[] = ["Urgent", "High", "Medium", "Low"];
 export const VALID_STATUSES: TicketStatus[] = [
   "Open",
   "In progress",
@@ -26,6 +26,13 @@ export interface Ticket {
   created_at: Date;
   updated_at?: Date;
   deleted_at?: Date | null;
+  first_response_due_at?: Date | null;
+  resolution_due_at?: Date | null;
+  first_response_at?: Date | null;
+  resolved_at?: Date | null;
+  first_response_target_minutes?: number | null;
+  resolution_target_minutes?: number | null;
+  sla_due_soon_percent?: number;
   department_name?: string | null;
   category_name?: string | null;
   request_type_name?: string | null;

@@ -7,6 +7,7 @@ import type {
   TicketApiResponse,
   TicketApiError,
   TicketComment,
+  TicketEvent,
   TicketFeedback,
   AgentUser,
   DepartmentLeadStats,
@@ -158,6 +159,15 @@ export const fetchTicketComments = async (ticketId: number): Promise<TicketComme
   try {
     const response = await api.get<{ comments: TicketComment[] }>(`/tickets/${ticketId}/comments`);
     return response.data.comments || [];
+  } catch (error) {
+    throw new Error(extractErrorMessage(error));
+  }
+};
+
+export const fetchTicketEvents = async (ticketId: number): Promise<TicketEvent[]> => {
+  try {
+    const response = await api.get<{ events: TicketEvent[] }>(`/tickets/${ticketId}/events`);
+    return response.data.events || [];
   } catch (error) {
     throw new Error(extractErrorMessage(error));
   }
