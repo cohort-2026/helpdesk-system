@@ -32,8 +32,14 @@ import {
   updateTicket,
   type TicketMovePayload,
 } from "../../services/ticketService";
-import type { AgentUser, Ticket as ApiTicket, TicketPriority } from "#types/ticket.types";
+import type {
+  AgentUser,
+  Ticket as ApiTicket,
+  TicketPriority,
+} from "#types/ticket.types";
 import { MoveTicketDialog } from "#components/MoveTicket";
+import { avatarColor } from "../systemAdmin/Users";
+import { cn } from "#lib/utils";
 
 type TabName = "unassigned" | "open" | "waiting" | "pending" | "resolved";
 
@@ -62,7 +68,10 @@ function formatDuration(minutes: number): string {
 }
 
 function getAgeText(createdAt: string): string {
-  const diffMins = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 60_000));
+  const diffMins = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(createdAt).getTime()) / 60_000),
+  );
   return formatDuration(diffMins);
 }
 
@@ -70,16 +79,27 @@ function getSlaInfo(t: ApiTicket): { label: string | null; className: string } {
   if (["Resolved", "Closed", "Cancelled"].includes(t.ticket_status)) {
     return { label: null, className: "" };
   }
-  const dueStr = t.resolution_due_at || new Date(new Date(t.created_at).getTime() + 24 * 3_600_000).toISOString();
+  const dueStr =
+    t.resolution_due_at ||
+    new Date(new Date(t.created_at).getTime() + 24 * 3_600_000).toISOString();
   const diffMs = new Date(dueStr).getTime() - Date.now();
   const diffMins = Math.round(Math.abs(diffMs) / 60_000);
   if (diffMs < 0) {
-    return { label: `Breached ${formatDuration(diffMins)}`, className: "bg-red-100 text-red-700" };
+    return {
+      label: `Breached ${formatDuration(diffMins)}`,
+      className: "bg-red-100 text-red-700",
+    };
   }
   if (diffMins <= 240) {
-    return { label: `Due in ${formatDuration(diffMins)}`, className: "bg-amber-100 text-amber-800" };
+    return {
+      label: `Due in ${formatDuration(diffMins)}`,
+      className: "bg-amber-100 text-amber-800",
+    };
   }
-  return { label: `Due in ${formatDuration(diffMins)}`, className: "bg-slate-100 text-slate-600" };
+  return {
+    label: `Due in ${formatDuration(diffMins)}`,
+    className: "bg-slate-100 text-slate-600",
+  };
 }
 
 function initialsOf(name: string) {
@@ -94,11 +114,19 @@ function initialsOf(name: string) {
 function FeedbackStars({ rating }: { rating?: number }) {
   if (!rating) return <span className="text-xs text-slate-400">Not rated</span>;
   return (
-    <span className="flex gap-0.5" role="img" aria-label={`Rated ${rating} out of 5`}>
+    <span
+      className="flex gap-0.5"
+      role="img"
+      aria-label={`Rated ${rating} out of 5`}
+    >
       {[1, 2, 3, 4, 5].map((star) => (
         <Star
           key={star}
-          className={star <= rating ? "size-3 fill-amber-400 text-amber-400" : "size-3 text-slate-300"}
+          className={
+            star <= rating
+              ? "size-3 fill-amber-400 text-amber-400"
+              : "size-3 text-slate-300"
+          }
         />
       ))}
     </span>
@@ -108,7 +136,9 @@ function FeedbackStars({ rating }: { rating?: number }) {
 function getTabForTicket(t: ApiTicket): TabName | null {
   if (t.ticket_status === "Cancelled") return null;
   if (t.ticket_status === "Resolved" || t.ticket_status === "Closed") {
-    const refTime = new Date(t.resolved_at || t.updated_at || t.created_at).getTime();
+    const refTime = new Date(
+      t.resolved_at || t.updated_at || t.created_at,
+    ).getTime();
     if (Date.now() - refTime <= 7 * 86_400_000) return "resolved";
     return null;
   }
@@ -147,7 +177,9 @@ function AssignMenu({
             <DropdownMenuItem disabled>No agents available</DropdownMenuItem>
           ) : (
             agents.map((agent) => {
-              const fullName = [agent.name, agent.surname].filter(Boolean).join(" ");
+              const fullName = [agent.name, agent.surname]
+                .filter(Boolean)
+                .join(" ");
               return (
                 <DropdownMenuItem
                   key={agent.user_id}
@@ -207,7 +239,9 @@ export default function TicketQueue() {
         ),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load ticket queue.");
+      setError(
+        err instanceof Error ? err.message : "Failed to load ticket queue.",
+      );
     } finally {
       setLoading(false);
     }
@@ -226,7 +260,10 @@ export default function TicketQueue() {
   const openCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const t of tickets) {
-      if (t.assignee_id && !["Resolved", "Closed", "Cancelled"].includes(t.ticket_status)) {
+      if (
+        t.assignee_id &&
+        !["Resolved", "Closed", "Cancelled"].includes(t.ticket_status)
+      ) {
         const key = String(t.assignee_id);
         counts[key] = (counts[key] ?? 0) + 1;
       }
@@ -236,15 +273,19 @@ export default function TicketQueue() {
 
   const visible = useMemo(
     () => tickets.filter((t) => getTabForTicket(t) === activeTab),
-    [tickets, activeTab]
+    [tickets, activeTab],
   );
 
   const activeCount = useMemo(
-    () => tickets.filter((t) => !["Resolved", "Closed", "Cancelled"].includes(t.ticket_status)).length,
-    [tickets]
+    () =>
+      tickets.filter(
+        (t) => !["Resolved", "Closed", "Cancelled"].includes(t.ticket_status),
+      ).length,
+    [tickets],
   );
 
-  const allTicked = visible.length > 0 && visible.every((t) => selected.includes(t.ticket_id));
+  const allTicked =
+    visible.length > 0 && visible.every((t) => selected.includes(t.ticket_id));
 
   function countFor(tab: TabName) {
     return tickets.filter((t) => getTabForTicket(t) === tab).length;
@@ -256,18 +297,24 @@ export default function TicketQueue() {
   }
 
   function toggleOne(id: number) {
-    setSelected((now) => (now.includes(id) ? now.filter((x) => x !== id) : [...now, id]));
+    setSelected((now) =>
+      now.includes(id) ? now.filter((x) => x !== id) : [...now, id],
+    );
   }
 
   async function assign(ids: number[], agent: AgentUser) {
     try {
       setBusy(true);
       setError(null);
-      await Promise.all(ids.map((id) => assignTicket(id, String(agent.user_id))));
+      await Promise.all(
+        ids.map((id) => assignTicket(id, String(agent.user_id))),
+      );
       setSelected([]);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to assign ticket(s).");
+      setError(
+        err instanceof Error ? err.message : "Failed to assign ticket(s).",
+      );
     } finally {
       setBusy(false);
     }
@@ -282,7 +329,9 @@ export default function TicketQueue() {
       setSelected([]);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update priority.");
+      setError(
+        err instanceof Error ? err.message : "Failed to update priority.",
+      );
     } finally {
       setBusy(false);
     }
@@ -294,7 +343,9 @@ export default function TicketQueue() {
       setError(null);
       await rerouteTicket(payload);
       setTicketToMove(null);
-      const movedTicketId = Number(String(payload.ticketId).replace(/^HD-/i, ""));
+      const movedTicketId = Number(
+        String(payload.ticketId).replace(/^HD-/i, ""),
+      );
       setSelected((current) => current.filter((id) => id !== movedTicketId));
       await loadData();
     } catch (err) {
@@ -307,7 +358,16 @@ export default function TicketQueue() {
 
   function handleExportCsv() {
     const rows = [
-      ["Ref", "Title", "Requester", "Category", "Priority", "Status", "Assignee", "Created"],
+      [
+        "Ref",
+        "Title",
+        "Requester",
+        "Category",
+        "Priority",
+        "Status",
+        "Assignee",
+        "Created",
+      ],
       ...visible.map((t) => [
         `HD-${t.ticket_id}`,
         `"${(t.title || "").replace(/"/g, '""')}"`,
@@ -329,7 +389,8 @@ export default function TicketQueue() {
     URL.revokeObjectURL(url);
   }
 
-  const deptName = user?.department_name || tickets[0]?.department_name || "Department";
+  const deptName =
+    user?.department_name || tickets[0]?.department_name || "Department";
 
   return (
     <div className="space-y-4 p-6">
@@ -338,10 +399,16 @@ export default function TicketQueue() {
         <div>
           <h1 className="text-xl font-semibold">All tickets</h1>
           <p className="text-sm text-muted-foreground">
-            {deptName} · {activeCount} active {activeCount === 1 ? "ticket" : "tickets"}
+            {deptName} · {activeCount} active{" "}
+            {activeCount === 1 ? "ticket" : "tickets"}
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={handleExportCsv} disabled={visible.length === 0}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handleExportCsv}
+          disabled={visible.length === 0}
+        >
           Export
         </Button>
       </div>
@@ -401,15 +468,19 @@ export default function TicketQueue() {
             <DropdownMenuContent align="start">
               <DropdownMenuGroup>
                 <DropdownMenuLabel>Priority</DropdownMenuLabel>
-                {(["Urgent", "High", "Medium", "Low"] as TicketPriority[]).map((p) => (
-                  <DropdownMenuItem key={p} onClick={() => bulkSetPriority(p)}>
-                    {p}
-                  </DropdownMenuItem>
-                ))}
+                {(["Urgent", "High", "Medium", "Low"] as TicketPriority[]).map(
+                  (p) => (
+                    <DropdownMenuItem
+                      key={p}
+                      onClick={() => bulkSetPriority(p)}
+                    >
+                      {p}
+                    </DropdownMenuItem>
+                  ),
+                )}
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
-
         </div>
       )}
 
@@ -434,13 +505,18 @@ export default function TicketQueue() {
               <TableHead>SLA</TableHead>
               <TableHead>Age</TableHead>
               <TableHead>Assignee</TableHead>
-              <TableHead>{activeTab === "resolved" ? "CSAT rating" : "Actions"}</TableHead>
+              <TableHead>
+                {activeTab === "resolved" ? "CSAT rating" : "Actions"}
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading && tickets.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} className="py-10 text-center text-sm text-muted-foreground">
+                <TableCell
+                  colSpan={9}
+                  className="py-10 text-center text-sm text-muted-foreground"
+                >
                   Loading tickets…
                 </TableCell>
               </TableRow>
@@ -459,7 +535,9 @@ export default function TicketQueue() {
                 return (
                   <TableRow
                     key={t.ticket_id}
-                    data-state={selected.includes(t.ticket_id) ? "selected" : undefined}
+                    data-state={
+                      selected.includes(t.ticket_id) ? "selected" : undefined
+                    }
                   >
                     <TableCell>
                       <Checkbox
@@ -474,7 +552,9 @@ export default function TicketQueue() {
                     <TableCell>
                       <button
                         type="button"
-                        onClick={() => navigate(`/department-lead/tickets/${t.ticket_id}`)}
+                        onClick={() =>
+                          navigate(`/department-lead/tickets/${t.ticket_id}`)
+                        }
                         className="text-left hover:underline"
                       >
                         <p className="text-sm font-medium">{t.title}</p>
@@ -483,7 +563,9 @@ export default function TicketQueue() {
                         </p>
                       </button>
                     </TableCell>
-                    <TableCell className="text-sm">{t.category_name || "—"}</TableCell>
+                    <TableCell className="text-sm">
+                      {t.category_name || "—"}
+                    </TableCell>
                     <TableCell>
                       <Badge className={priorityClass(t.ticket_priority)}>
                         {t.ticket_priority}
@@ -510,7 +592,12 @@ export default function TicketQueue() {
                         {t.assignee_name ? (
                           <>
                             <Avatar className="mr-1.5 size-5">
-                              <AvatarFallback className="text-[9px]">
+                              <AvatarFallback
+                                className={cn(
+                                  "text-[8px] font-semibold text-white",
+                                  avatarColor(user.user_id),
+                                )}
+                              >
                                 {initialsOf(t.assignee_name)}
                               </AvatarFallback>
                             </Avatar>

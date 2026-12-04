@@ -5,12 +5,7 @@ import { ShieldCheck } from "lucide-react";
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
 import { Badge } from "#components/ui/badge";
 import { Button } from "#components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "#components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "#components/ui/card";
 import {
   Select,
   SelectContent,
@@ -22,6 +17,8 @@ import { Table, TableBody, TableCell, TableRow } from "#components/ui/table";
 import { useAuth } from "#context/AuthContext";
 import { fetchDepartmentStats } from "../../services/ticketService";
 import type { DepartmentLeadStats } from "#types/ticket.types";
+import { avatarColor } from "../systemAdmin/Users";
+import { cn } from "#lib/utils";
 
 /* ---------- Small helpers ---------- */
 
@@ -44,7 +41,8 @@ function priorityClass(priority: string) {
 }
 
 function formatDuration(minutes: number | null | undefined): string {
-  if (minutes === null || minutes === undefined || Number.isNaN(minutes)) return "—";
+  if (minutes === null || minutes === undefined || Number.isNaN(minutes))
+    return "—";
   if (minutes < 60) return `${Math.max(1, Math.round(minutes))}m`;
   const h = Math.floor(minutes / 60);
   const m = Math.round(minutes % 60);
@@ -56,12 +54,22 @@ function formatDuration(minutes: number | null | undefined): string {
 
 function formatRelativeAge(dateStr: string | null | undefined): string {
   if (!dateStr) return "—";
-  const diffMins = Math.max(0, Math.floor((Date.now() - new Date(dateStr).getTime()) / 60_000));
+  const diffMins = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(dateStr).getTime()) / 60_000),
+  );
   return formatDuration(diffMins);
 }
 
-function getSlaBadge(ticket: DepartmentLeadStats["urgentTickets"][number]): { text: string; breached: boolean } {
-  const dueStr = ticket.resolution_due_at || new Date(new Date(ticket.created_at).getTime() + 24 * 3_600_000).toISOString();
+function getSlaBadge(ticket: DepartmentLeadStats["urgentTickets"][number]): {
+  text: string;
+  breached: boolean;
+} {
+  const dueStr =
+    ticket.resolution_due_at ||
+    new Date(
+      new Date(ticket.created_at).getTime() + 24 * 3_600_000,
+    ).toISOString();
   const diffMs = new Date(dueStr).getTime() - Date.now();
   const diffMins = Math.round(Math.abs(diffMs) / 60_000);
   if (diffMs < 0) {
@@ -97,7 +105,11 @@ export default function DepartmentLeadDashboard() {
       const data = await fetchDepartmentStats(days);
       setStats(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load department dashboard.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to load department dashboard.",
+      );
     } finally {
       setLoading(false);
     }
@@ -108,13 +120,17 @@ export default function DepartmentLeadDashboard() {
   }, [range, loadStats]);
 
   const now = new Date();
-  const dateText = now.toLocaleDateString("en-GB", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-  }) + ", " + now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const dateText =
+    now.toLocaleDateString("en-GB", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+    }) +
+    ", " +
+    now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-  const deptName = stats?.department?.department_name || user?.department_name || "Department";
+  const deptName =
+    stats?.department?.department_name || user?.department_name || "Department";
   const k = stats?.kpis;
   const agents = stats?.agents ?? [];
   const urgentTickets = stats?.urgentTickets ?? [];
@@ -130,36 +146,56 @@ export default function DepartmentLeadDashboard() {
     {
       label: "Unassigned",
       value: k ? String(k.unassignedCount) : "—",
-      note: k?.oldestUnassignedAt ? `oldest ${formatRelativeAge(k.oldestUnassignedAt)}` : "all assigned",
-      tone: (k?.unassignedCount ?? 0) > 0 ? ("warning" as const) : ("default" as const),
+      note: k?.oldestUnassignedAt
+        ? `oldest ${formatRelativeAge(k.oldestUnassignedAt)}`
+        : "all assigned",
+      tone:
+        (k?.unassignedCount ?? 0) > 0
+          ? ("warning" as const)
+          : ("default" as const),
     },
     {
       label: "Breached",
       value: k ? String(k.breachedCount) : "—",
       note: (k?.breachedCount ?? 0) > 0 ? "SLA exceeded" : "within SLA",
-      tone: (k?.breachedCount ?? 0) > 0 ? ("danger" as const) : ("default" as const),
+      tone:
+        (k?.breachedCount ?? 0) > 0
+          ? ("danger" as const)
+          : ("default" as const),
     },
     {
       label: "Avg first response",
       value: formatDuration(k?.avgFirstResponseMinutes),
-      note: k?.firstResponseSlaPct !== null && k?.firstResponseSlaPct !== undefined ? `${k.firstResponseSlaPct}% within target` : "no replies yet",
+      note:
+        k?.firstResponseSlaPct !== null && k?.firstResponseSlaPct !== undefined
+          ? `${k.firstResponseSlaPct}% within target`
+          : "no replies yet",
       tone: "default" as const,
     },
     {
       label: "Avg resolution",
       value: formatDuration(k?.avgResolutionMinutes),
-      note: k?.resolutionSlaPct !== null && k?.resolutionSlaPct !== undefined ? `${k.resolutionSlaPct}% within SLA` : "no resolved yet",
+      note:
+        k?.resolutionSlaPct !== null && k?.resolutionSlaPct !== undefined
+          ? `${k.resolutionSlaPct}% within SLA`
+          : "no resolved yet",
       tone: "default" as const,
     },
     {
       label: "CSAT",
-      value: k?.csatPct !== null && k?.csatPct !== undefined ? `${k.csatPct}%` : "—",
-      note: k?.csatCount ? `${k.csatCount} ratings · avg ${k.avgRating ?? "—"}/5` : "no ratings yet",
+      value:
+        k?.csatPct !== null && k?.csatPct !== undefined ? `${k.csatPct}%` : "—",
+      note: k?.csatCount
+        ? `${k.csatCount} ratings · avg ${k.avgRating ?? "—"}/5`
+        : "no ratings yet",
       tone: "default" as const,
     },
   ];
 
-  const busiest = Math.max(1, ...agents.map((a) => a.open_count + a.waiting_count));
+  const busiest = Math.max(
+    1,
+    ...agents.map((a) => a.open_count + a.waiting_count),
+  );
 
   return (
     <div className="space-y-4 p-6">
@@ -172,7 +208,10 @@ export default function DepartmentLeadDashboard() {
           </p>
         </div>
 
-        <Select value={range} onValueChange={(value) => setRange(value ?? "30")}>
+        <Select
+          value={range}
+          onValueChange={(value) => setRange(value ?? "30")}
+        >
           <SelectTrigger className="w-[150px]">
             <SelectValue />
           </SelectTrigger>
@@ -219,7 +258,9 @@ export default function DepartmentLeadDashboard() {
           </CardHeader>
           <CardContent className="p-0">
             {loading && !stats ? (
-              <p className="p-6 text-center text-xs text-muted-foreground">Loading tickets…</p>
+              <p className="p-6 text-center text-xs text-muted-foreground">
+                Loading tickets…
+              </p>
             ) : urgentTickets.length === 0 ? (
               <p className="p-6 text-center text-xs text-muted-foreground">
                 No active tickets in queue.
@@ -233,7 +274,9 @@ export default function DepartmentLeadDashboard() {
                       <TableRow
                         key={t.ticket_id}
                         className="cursor-pointer hover:bg-slate-50"
-                        onClick={() => navigate(`/department-lead/tickets/${t.ticket_id}`)}
+                        onClick={() =>
+                          navigate(`/department-lead/tickets/${t.ticket_id}`)
+                        }
                       >
                         <TableCell className="w-20 font-mono text-xs text-muted-foreground">
                           HD-{t.ticket_id}
@@ -249,7 +292,9 @@ export default function DepartmentLeadDashboard() {
                               </AvatarFallback>
                             </Avatar>
                           ) : (
-                            <span className="text-red-600 font-medium">Unassigned</span>
+                            <span className="text-red-600 font-medium">
+                              Unassigned
+                            </span>
                           )}
                         </TableCell>
                         <TableCell className="w-20">
@@ -258,7 +303,13 @@ export default function DepartmentLeadDashboard() {
                           </Badge>
                         </TableCell>
                         <TableCell className="w-32">
-                          <Badge className={sla.breached ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}>
+                          <Badge
+                            className={
+                              sla.breached
+                                ? "bg-red-100 text-red-700"
+                                : "bg-amber-100 text-amber-800"
+                            }
+                          >
                             {sla.text}
                           </Badge>
                         </TableCell>
@@ -287,7 +338,9 @@ export default function DepartmentLeadDashboard() {
             {loading && !stats ? (
               <p className="text-xs text-muted-foreground">Loading workload…</p>
             ) : agents.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No agents assigned to this department.</p>
+              <p className="text-xs text-muted-foreground">
+                No agents assigned to this department.
+              </p>
             ) : (
               agents.map((a) => {
                 const fullName = [a.name, a.surname].filter(Boolean).join(" ");
@@ -295,7 +348,12 @@ export default function DepartmentLeadDashboard() {
                 return (
                   <div key={a.user_id} className="flex items-center gap-3">
                     <Avatar className="size-6">
-                      <AvatarFallback className="text-[10px]">
+                      <AvatarFallback
+                        className={cn(
+                          "text-[8px] font-semibold text-white",
+                          avatarColor(user.user_id),
+                        )}
+                      >
                         {initialsOf(fullName)}
                       </AvatarFallback>
                     </Avatar>
@@ -308,13 +366,17 @@ export default function DepartmentLeadDashboard() {
                       {a.open_count > 0 && (
                         <div
                           className="bg-indigo-600"
-                          style={{ width: `${(a.open_count / busiest) * 100}%` }}
+                          style={{
+                            width: `${(a.open_count / busiest) * 100}%`,
+                          }}
                         />
                       )}
                       {a.waiting_count > 0 && (
                         <div
                           className="bg-amber-400"
-                          style={{ width: `${(a.waiting_count / busiest) * 100}%` }}
+                          style={{
+                            width: `${(a.waiting_count / busiest) * 100}%`,
+                          }}
                         />
                       )}
                     </div>
@@ -323,7 +385,9 @@ export default function DepartmentLeadDashboard() {
                       {totalLoad}
                     </span>
                     <span className="w-16 text-xs text-red-600">
-                      {a.breached_count > 0 ? `${a.breached_count} breached` : ""}
+                      {a.breached_count > 0
+                        ? `${a.breached_count} breached`
+                        : ""}
                     </span>
                   </div>
                 );
@@ -342,7 +406,8 @@ export default function DepartmentLeadDashboard() {
           <div className="flex-1">
             <p className="text-sm font-medium">
               {approvals?.pendingCount ?? 0}{" "}
-              {approvals?.pendingCount === 1 ? "request" : "requests"} waiting for your approval
+              {approvals?.pendingCount === 1 ? "request" : "requests"} waiting
+              for your approval
             </p>
             <p className="text-xs text-muted-foreground">
               {approvals?.oldestPendingAt

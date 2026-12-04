@@ -29,6 +29,9 @@ import {
   rejectTicket,
 } from "../../services/ticketService";
 import type { Ticket as ApiTicket } from "#types/ticket.types";
+import { fetchCategories, type CategoryField } from "../../services/categoryService";
+import { avatarColor } from "../systemAdmin/Users";
+import { cn } from "#lib/utils";
 
 type Choice = "approve" | "reject";
 type TabName = "waiting" | "decided";
@@ -50,14 +53,24 @@ function formatWaiting(createdAt: string): string {
   return `${Math.floor(h / 24)}d`;
 }
 
-function getCostFromExtraFields(extra?: Record<string, any>): string {
+function getDateFromExtraFields(
+  extra?: Record<string, unknown>,
+  fields: CategoryField[] = [],
+): string {
   if (!extra) return "—";
-  for (const [k, v] of Object.entries(extra)) {
-    if (k.toLowerCase().includes("cost") || k.toLowerCase().includes("amount") || k.toLowerCase().includes("price")) {
-      return String(v || "—");
-    }
-  }
-  return "—";
+  const dateField = fields.find((field) => field.type === "date");
+  if (!dateField) return "—";
+  const value = extra[dateField.label];
+  if (value === undefined || value === null || String(value).trim() === "") return "—";
+
+  const dateText = String(value);
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateText) ? `${dateText}T00:00:00` : dateText);
+  if (Number.isNaN(date.getTime())) return dateText;
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 function getDetailEntries(t: ApiTicket): { label: string; value: string }[] {
@@ -93,6 +106,7 @@ export default function Approvals() {
   const { user } = useAuth();
   const [waitingList, setWaitingList] = useState<ApiTicket[]>([]);
   const [decidedList, setDecidedList] = useState<ApiTicket[]>([]);
+  const [categoryFields, setCategoryFields] = useState<Record<number, CategoryField[]>>({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -109,12 +123,16 @@ export default function Approvals() {
     try {
       setLoading(true);
       setLoadError(null);
-      const [waitingRes, decidedRes] = await Promise.all([
+      const [waitingRes, decidedRes, categories] = await Promise.all([
         fetchTickets({ status: "Pending approval", limit: 100 }),
         fetchTickets({ approval_decision: "decided", limit: 100 }),
+        fetchCategories(),
       ]);
       setWaitingList(waitingRes.tickets || []);
       setDecidedList(decidedRes.tickets || []);
+      setCategoryFields(
+        Object.fromEntries(categories.map((category) => [category.category_id, category.extra_fields])),
+      );
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Failed to load approval requests.");
     } finally {
@@ -213,7 +231,7 @@ export default function Approvals() {
               <TableHead>Ref</TableHead>
               <TableHead>Request</TableHead>
               <TableHead>Type</TableHead>
-              <TableHead>Cost</TableHead>
+              <TableHead>Date needed</TableHead>
               <TableHead>{activeTab === "waiting" ? "Waiting" : "Decision"}</TableHead>
             </TableRow>
           </TableHeader>
@@ -253,7 +271,10 @@ export default function Approvals() {
                       <p className="text-sm font-medium">{r.title}</p>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
                         <Avatar className="size-4">
-                          <AvatarFallback className="text-[7px]">
+                          <AvatarFallback    className={cn(
+                              "text-[8px] font-semibold text-white",
+                              avatarColor(user.user_id)
+                            )}>
                             {initialsOf(reqName)}
                           </AvatarFallback>
                         </Avatar>
@@ -261,7 +282,9 @@ export default function Approvals() {
                       </p>
                     </TableCell>
                     <TableCell className="text-sm">{r.category_name || "—"}</TableCell>
-                    <TableCell className="text-sm">{getCostFromExtraFields(r.extra_fields)}</TableCell>
+                    <TableCell className="text-sm">
+                      {getDateFromExtraFields(r.extra_fields, categoryFields[r.ticket_category_id ?? -1])}
+                    </TableCell>
                     <TableCell className="text-sm">
                       {activeTab === "waiting" ? (
                         formatWaiting(r.created_at)
