@@ -7,7 +7,6 @@ import { Button } from "#components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "#components/ui/card";
 import { Input } from "#components/ui/input";
 import { Label } from "#components/ui/label";
-import { Switch } from "#components/ui/switch";
 import { useAuth } from "#context/AuthContext";
 
 /* ---------- Settings ---------- */
@@ -22,12 +21,6 @@ type ProfileUser = {
   department?: string;
   createdAt?: string;
 };
-
-const notificationTypes = [
-  { key: "replies", title: "Someone replies to my request", note: "Email and in-app" },
-  { key: "status", title: "My request changes status", note: "Email and in-app" },
-  { key: "weekly", title: "Weekly summary", note: "Monday 08:00" },
-] as const;
 
 /* ---------- One row in the details list ---------- */
 
@@ -113,13 +106,6 @@ export default function Profile() {
     setPasswordMessage("Password updated.");
   }
 
-  /* --- Notification switches --- */
-  const [notify, setNotify] = useState({
-    replies: true,
-    status: true,
-    weekly: false,
-  });
-
   return (
     <div className="space-y-4 p-6">
       {/* Header */}
@@ -131,8 +117,8 @@ export default function Profile() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        {/* Left side: details + notifications */}
-        <div className="space-y-4 lg:col-span-3">
+        {/* Left side: details */}
+        <div className="lg:col-span-3">
           <Card>
             <CardContent className="p-5">
               {/* Name and badge */}
@@ -197,34 +183,6 @@ export default function Profile() {
               <DetailRow label="Role">{person.role ?? "-"}</DetailRow>
               <DetailRow label="Department">{person.department ?? "-"}</DetailRow>
               <DetailRow label="Member since">{memberSince}</DetailRow>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">Notifications</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              {notificationTypes.map((item) => (
-                <div
-                  key={item.key}
-                  className="flex items-center justify-between gap-4 border-t px-5 py-3"
-                >
-                  <div>
-                    <Label htmlFor={item.key} className="text-sm">
-                      {item.title}
-                    </Label>
-                    <p className="text-xs text-muted-foreground">{item.note}</p>
-                  </div>
-                  <Switch
-                    id={item.key}
-                    checked={notify[item.key]}
-                    onCheckedChange={(on) =>
-                      setNotify((now) => ({ ...now, [item.key]: on }))
-                    }
-                  />
-                </div>
-              ))}
             </CardContent>
           </Card>
         </div>
