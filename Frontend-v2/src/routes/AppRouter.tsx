@@ -71,7 +71,7 @@ const AppRouter = () => {
             <Route path="approvals" element={<Approvals />} />
             <Route path="team" element={<Team />} />
             <Route path="reports" element={<DepartmentReports />} />
-            <Route path="tickets/:id" element={<TicketDetails />} />
+            <Route path="tickets/:id" element={<TicketInbox />} />
             <Route path="profile" element={<UserProfile />} />
           </Route>
         </Route>
