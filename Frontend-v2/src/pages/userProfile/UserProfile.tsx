@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Check } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Eye, EyeOff } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
 import { Badge } from "#components/ui/badge";
@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "#components/ui/card";
 import { Input } from "#components/ui/input";
 import { Label } from "#components/ui/label";
 import { useAuth } from "#context/AuthContext";
+import { useUsers } from "#context/UsersContext";
 
 /* ---------- Settings ---------- */
 
@@ -39,11 +40,64 @@ function DetailRow({
   );
 }
 
+/* ---------- A password box with an eye to show or hide it ---------- */
+
+function PasswordInput({
+  id,
+  value,
+  onChange,
+  autoComplete,
+  invalid,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  autoComplete: string;
+  invalid?: boolean;
+}) {
+  const [show, setShow] = useState(false);
+
+  return (
+    <div className="relative">
+      <Input
+        id={id}
+        type={show ? "text" : "password"}
+        autoComplete={autoComplete}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={invalid}
+        className="pr-10"
+      />
+      <button
+        type="button"
+        onClick={() => setShow((now) => !now)}
+        aria-label={show ? "Hide password" : "Show password"}
+        className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+      >
+        {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
+    </div>
+  );
+}
+
 /* ---------- Page ---------- */
 
 export default function Profile() {
-  const { user } = useAuth();
+  // From your old page: the logged-in user, and the functions that save changes
+  const { user, checkAuth, updateAuthUser } = useAuth();
+  const {
+    updateUser,
+    actionLoading,
+    error: userContextError,
+    clearError,
+  } = useUsers();
+
   const person = (user ?? {}) as ProfileUser;
+
+  // Refresh the user's details when the page opens (same as your old page)
+  useEffect(() => {
+    checkAuth();
+  }, [checkAuth]);
 
   const nameFromUser = `${person.name ?? ""} ${person.surname ?? ""}`.trim();
   const initials =
@@ -56,22 +110,66 @@ export default function Profile() {
       })
     : "-";
 
+  // Errors: one from this page, one from the server. Each is shown
+  // only under the part of the page the person was using.
+  const [lastAction, setLastAction] = useState<"name" | "password" | null>(null);
+  const [formError, setFormError] = useState("");
+  const shownError = formError || userContextError;
+  const nameErrorText = lastAction === "name" ? shownError : "";
+  const passwordErrorText = lastAction === "password" ? shownError : "";
+
   /* --- Editing the name --- */
-  const [savedName, setSavedName] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState("");
-  const fullName = savedName ?? nameFromUser;
+  const fullName = nameFromUser;
 
   function startEditing() {
     setDraftName(fullName);
+    setFormError("");
+    clearError();
     setEditing(true);
   }
 
-  function saveName() {
-    if (draftName.trim().length < 2) return;
-    // TODO: send the new name to your API here
-    setSavedName(draftName.trim());
+  function cancelEditing() {
+    setFormError("");
+    clearError();
     setEditing(false);
+  }
+
+  async function saveName() {
+    setLastAction("name");
+    setFormError("");
+    clearError();
+
+    const userId = user?.user_id || user?.id;
+    if (!userId) {
+      setFormError("Unable to locate your user ID. Please sign in again.");
+      return;
+    }
+
+    // Your server keeps first name and surname apart:
+    // the first word is the name, everything after it is the surname
+    const parts = draftName.trim().split(/\s+/);
+    const newName = parts[0] ?? "";
+    const newSurname = parts.slice(1).join(" ");
+    if (!newName || !newSurname) {
+      setFormError("Please enter your first name and surname.");
+      return;
+    }
+
+    const updatedUser = await updateUser(userId, {
+      name: newName,
+      surname: newSurname,
+    });
+
+    if (updatedUser) {
+      // Update the name everywhere else on the screen too
+      updateAuthUser({
+        name: updatedUser.name,
+        surname: updatedUser.surname,
+      });
+      setEditing(false);
+    }
   }
 
   /* --- Changing the password --- */
@@ -96,14 +194,34 @@ export default function Profile() {
     confirmPassword !== "" &&
     passwordsMatch;
 
-  function updatePassword(e: React.FormEvent) {
+  async function updatePassword(e: React.FormEvent) {
     e.preventDefault();
     if (!canUpdate) return;
-    // TODO: send currentPassword and newPassword to your API here
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
-    setPasswordMessage("Password updated.");
+
+    setLastAction("password");
+    setFormError("");
+    setPasswordMessage("");
+    clearError();
+
+    const userId = user?.user_id || user?.id;
+    if (!userId) {
+      setFormError("Unable to locate your user ID. Please sign in again.");
+      return;
+    }
+
+    // Same as your old page: send the name, surname and the new password
+    const updatedUser = await updateUser(userId, {
+      name: person.name ?? "",
+      surname: person.surname ?? "",
+      password: newPassword,
+    });
+
+    if (updatedUser) {
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setPasswordMessage("Password updated.");
+    }
   }
 
   return (
@@ -140,37 +258,47 @@ export default function Profile() {
 
               {/* Details list */}
               <DetailRow label="Full name">
-                {editing ? (
-                  <div className="flex items-center gap-2">
-                    <Input
-                      value={draftName}
-                      onChange={(e) => setDraftName(e.target.value)}
-                      className="h-8"
-                      aria-label="Full name"
-                    />
-                    <Button size="sm" onClick={saveName}>
-                      Save
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setEditing(false)}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                ) : (
-                  <span className="flex items-center gap-3">
-                    {fullName || "-"}
-                    <button
-                      type="button"
-                      onClick={startEditing}
-                      className="text-xs font-medium text-indigo-600 hover:underline"
-                    >
-                      Edit
-                    </button>
-                  </span>
-                )}
+                <div>
+                  {editing ? (
+                    <div className="flex items-center gap-2">
+                      <Input
+                        value={draftName}
+                        onChange={(e) => setDraftName(e.target.value)}
+                        className="h-8"
+                        aria-label="Full name"
+                      />
+                      <Button
+                        size="sm"
+                        onClick={saveName}
+                        disabled={actionLoading}
+                      >
+                        Save
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={cancelEditing}
+                        disabled={actionLoading}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <span className="flex items-center gap-3">
+                      {fullName || "-"}
+                      <button
+                        type="button"
+                        onClick={startEditing}
+                        className="text-xs font-medium text-indigo-600 hover:underline"
+                      >
+                        Edit
+                      </button>
+                    </span>
+                  )}
+                  {nameErrorText && (
+                    <p className="mt-1 text-xs text-red-600">{nameErrorText}</p>
+                  )}
+                </div>
               </DetailRow>
 
               <DetailRow label="Work email">
@@ -200,13 +328,12 @@ export default function Profile() {
               <form onSubmit={updatePassword} className="space-y-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="current-password">Current password</Label>
-                  <Input
+                  <PasswordInput
                     id="current-password"
-                    type="password"
                     autoComplete="current-password"
                     value={currentPassword}
-                    onChange={(e) => {
-                      setCurrentPassword(e.target.value);
+                    onChange={(value) => {
+                      setCurrentPassword(value);
                       setPasswordMessage("");
                     }}
                   />
@@ -214,13 +341,12 @@ export default function Profile() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="new-password">New password</Label>
-                  <Input
+                  <PasswordInput
                     id="new-password"
-                    type="password"
                     autoComplete="new-password"
                     value={newPassword}
-                    onChange={(e) => {
-                      setNewPassword(e.target.value);
+                    onChange={(value) => {
+                      setNewPassword(value);
                       setPasswordMessage("");
                     }}
                   />
@@ -228,16 +354,15 @@ export default function Profile() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="confirm-password">Confirm new password</Label>
-                  <Input
+                  <PasswordInput
                     id="confirm-password"
-                    type="password"
                     autoComplete="new-password"
                     value={confirmPassword}
-                    onChange={(e) => {
-                      setConfirmPassword(e.target.value);
+                    onChange={(value) => {
+                      setConfirmPassword(value);
                       setPasswordMessage("");
                     }}
-                    aria-invalid={confirmPassword !== "" && !passwordsMatch}
+                    invalid={confirmPassword !== "" && !passwordsMatch}
                   />
                   {confirmPassword !== "" && !passwordsMatch && (
                     <p className="text-xs text-red-600">
@@ -264,9 +389,16 @@ export default function Profile() {
                 {passwordMessage && (
                   <p className="text-sm text-emerald-700">{passwordMessage}</p>
                 )}
+                {passwordErrorText && (
+                  <p className="text-sm text-red-600">{passwordErrorText}</p>
+                )}
 
                 <div className="flex justify-end">
-                  <Button type="submit" size="sm" disabled={!canUpdate}>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={!canUpdate || actionLoading}
+                  >
                     Update password
                   </Button>
                 </div>
