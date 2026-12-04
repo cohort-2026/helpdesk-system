@@ -60,8 +60,7 @@ const AppRouter = () => {
             <Route path="assigned-tickets" />
             <Route path="resolved-by-me" element={<ResolvedByMe />} />
             <Route path="tickets/:id" element={<TicketInbox />} />
-            <Route path="profile" element={<UserProfile />} />
-            <Route path="agent-profile" element={<AgentProfile />} />
+            <Route path="profile" element={<AgentProfile />} />
           </Route>
         </Route>
 
