@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Star } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
 import { Badge } from "#components/ui/badge";
@@ -89,6 +89,20 @@ function initialsOf(name: string) {
     .map((part) => part[0]?.toUpperCase() ?? "")
     .slice(0, 2)
     .join("");
+}
+
+function FeedbackStars({ rating }: { rating?: number }) {
+  if (!rating) return <span className="text-xs text-slate-400">Not rated</span>;
+  return (
+    <span className="flex gap-0.5" role="img" aria-label={`Rated ${rating} out of 5`}>
+      {[1, 2, 3, 4, 5].map((star) => (
+        <Star
+          key={star}
+          className={star <= rating ? "size-3 fill-amber-400 text-amber-400" : "size-3 text-slate-300"}
+        />
+      ))}
+    </span>
+  );
 }
 
 function getTabForTicket(t: ApiTicket): TabName | null {
@@ -420,7 +434,7 @@ export default function TicketQueue() {
               <TableHead>SLA</TableHead>
               <TableHead>Age</TableHead>
               <TableHead>Assignee</TableHead>
-              <TableHead>Actions</TableHead>
+              <TableHead>{activeTab === "resolved" ? "CSAT rating" : "Actions"}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -509,16 +523,20 @@ export default function TicketQueue() {
                       </AssignMenu>
                     </TableCell>
                     <TableCell>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || t.ticket_department_id == null}
-                        onClick={() => setTicketToMove(t)}
-                        aria-label={`Move HD-${t.ticket_id} to another department`}
-                      >
-                        Move
-                      </Button>
+                      {activeTab === "resolved" ? (
+                        <FeedbackStars rating={t.feedback?.rating} />
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || t.ticket_department_id == null}
+                          onClick={() => setTicketToMove(t)}
+                          aria-label={`Move HD-${t.ticket_id} to another department`}
+                        >
+                          Move
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 );

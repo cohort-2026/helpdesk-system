@@ -90,6 +90,7 @@ function toUiTicket(t: ApiTicket): Ticket {
     resolutionTargetMinutes: t.resolution_target_minutes,
     dueSoonPercent: t.sla_due_soon_percent,
     tags:          [],
+    feedback:      t.feedback,
     created,
   }
 }
