@@ -19,8 +19,8 @@ type ProfileUser = {
   surname?: string;
   email?: string;
   role?: string;
-  department?: string;
-  createdAt?: string;
+  department_name?: string;
+  created_at?: string;
 };
 
 /* ---------- One row in the details list ---------- */
@@ -102,8 +102,8 @@ export default function Profile() {
   const nameFromUser = `${person.name ?? ""} ${person.surname ?? ""}`.trim();
   const initials =
     `${person.name?.[0] ?? ""}${person.surname?.[0] ?? ""}`.toUpperCase() || "?";
-  const memberSince = person.createdAt
-    ? new Date(person.createdAt).toLocaleDateString("en-ZA", {
+  const memberSince = person.created_at
+    ? new Date(person.created_at).toLocaleDateString("en-ZA", {
         day: "numeric",
         month: "long",
         year: "numeric",
@@ -249,7 +249,7 @@ export default function Profile() {
                 <div className="flex-1">
                   <p className="font-semibold">{fullName || "Your name"}</p>
                   <p className="text-xs text-muted-foreground">
-                    {person.department ? `${person.department} · ` : ""}
+                    {person.department_name ? `${person.department_name} · ` : ""}
                     {person.role ?? ""}
                   </p>
                 </div>
@@ -309,7 +309,7 @@ export default function Profile() {
               </DetailRow>
 
               <DetailRow label="Role">{person.role ?? "-"}</DetailRow>
-              <DetailRow label="Department">{person.department ?? "-"}</DetailRow>
+              <DetailRow label="Department">{person.department_name ?? "-"}</DetailRow>
               <DetailRow label="Member since">{memberSince}</DetailRow>
             </CardContent>
           </Card>
