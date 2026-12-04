@@ -175,12 +175,23 @@ export default function TicketQueue() {
     try {
       setLoading(true);
       setError(null);
+      const requestedDepartmentId = Number(deptId);
+      const agentsPromise =
+        Number.isSafeInteger(requestedDepartmentId) && requestedDepartmentId > 0
+          ? fetchAgents(requestedDepartmentId)
+          : Promise.resolve([]);
       const [ticketsRes, agentsList] = await Promise.all([
         fetchTickets({ limit: 100 }),
-        fetchAgents(deptId ? Number(deptId) : undefined),
+        agentsPromise,
       ]);
       setTickets(ticketsRes.tickets || []);
-      setAgents(agentsList || []);
+      setAgents(
+        agentsList.filter(
+          (agent) =>
+            agent.role === "Agent" &&
+            Number(agent.department_id) === requestedDepartmentId,
+        ),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load ticket queue.");
     } finally {

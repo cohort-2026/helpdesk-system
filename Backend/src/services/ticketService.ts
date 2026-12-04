@@ -1586,12 +1586,14 @@ export const rejectTicket = async (
 };
 
 export const getAvailableAgents = async (departmentId?: number | null) => {
-  const conditions = ["u.active = true", "u.role IN ('Agent', 'Department Lead', 'System Admin', 'Platform Admin')"];
+  const conditions = ["u.active = true"];
   const params: any[] = [];
 
   if (departmentId !== undefined && departmentId !== null) {
-    conditions.push("(u.department_id = $1 OR u.role IN ('System Admin', 'Platform Admin'))");
+    conditions.push("u.role = 'Agent'", "u.department_id = $1");
     params.push(departmentId);
+  } else {
+    conditions.push("u.role IN ('Agent', 'Department Lead', 'System Admin', 'Platform Admin')");
   }
 
   const res = await pool.query(

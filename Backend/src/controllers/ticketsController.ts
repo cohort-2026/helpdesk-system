@@ -1027,14 +1027,32 @@ export const getAgents = async (req: Request, res: Response) => {
     return res.status(401).json({ message: "Not authenticated" });
   }
 
-  const deptParam = req.query.department_id as string;
-  let deptId: number | null = null;
-  if (deptParam && /^\d+$/.test(deptParam.trim())) {
-    deptId = Number(deptParam.trim());
+  if (!["Agent", "Department Lead", "System Admin", "Platform Admin"].includes(user.role)) {
+    return res.status(403).json({ message: "Forbidden: Support staff access required." });
+  }
+
+  const hasDepartmentParam = req.query.department_id !== undefined;
+  const requestedDepartmentId = hasDepartmentParam
+    ? parsePositiveInteger(req.query.department_id)
+    : null;
+  if (hasDepartmentParam && requestedDepartmentId === null) {
+    return res.status(400).json({ message: "department_id must be a positive integer." });
+  }
+
+  let departmentId = requestedDepartmentId;
+  if (user.role === "Agent" || user.role === "Department Lead") {
+    const userDepartmentId = parsePositiveInteger(user.department_id);
+    if (userDepartmentId === null) {
+      return res.status(403).json({ message: "Your account is not assigned to a department." });
+    }
+    if (requestedDepartmentId !== null && requestedDepartmentId !== userDepartmentId) {
+      return res.status(403).json({ message: "You can only view agents in your department." });
+    }
+    departmentId = userDepartmentId;
   }
 
   try {
-    const agents = await ticketService.getAvailableAgents(deptId);
+    const agents = await ticketService.getAvailableAgents(departmentId);
     return res.status(200).json({ agents });
   } catch (error) {
     return handleError(res, error);
