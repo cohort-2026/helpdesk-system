@@ -239,6 +239,7 @@ export const fetchTickets = async (req: Request, res: Response) => {
   const deptParam = (req.query.department_id || req.query.department) as string;
   const creatorParam = (req.query.creator_id || req.query.requester_id || req.query.creator) as string;
   const assigneeParam = (req.query.assignee_id || req.query.assignee) as string;
+  const approvalDecisionParam = req.query.approval_decision as string;
   const searchParam = req.query.search as string;
   const includeDeletedParam = req.query.include_deleted === "true";
 
@@ -298,6 +299,7 @@ export const fetchTickets = async (req: Request, res: Response) => {
     department_id: parsedDeptId,
     creator_id: creatorParam?.trim() || null,
     assignee_id: assigneeParam?.trim() || null,
+    approval_decision: approvalDecisionParam?.trim() || null,
     search: searchParam?.trim() || null,
     include_deleted
   };
@@ -1025,15 +1027,62 @@ export const getAgents = async (req: Request, res: Response) => {
     return res.status(401).json({ message: "Not authenticated" });
   }
 
-  const deptParam = req.query.department_id as string;
-  let deptId: number | null = null;
-  if (deptParam && /^\d+$/.test(deptParam.trim())) {
-    deptId = Number(deptParam.trim());
+  if (!["Agent", "Department Lead", "System Admin", "Platform Admin"].includes(user.role)) {
+    return res.status(403).json({ message: "Forbidden: Support staff access required." });
+  }
+
+  const hasDepartmentParam = req.query.department_id !== undefined;
+  const requestedDepartmentId = hasDepartmentParam
+    ? parsePositiveInteger(req.query.department_id)
+    : null;
+  if (hasDepartmentParam && requestedDepartmentId === null) {
+    return res.status(400).json({ message: "department_id must be a positive integer." });
+  }
+
+  let departmentId = requestedDepartmentId;
+  if (user.role === "Agent" || user.role === "Department Lead") {
+    const userDepartmentId = parsePositiveInteger(user.department_id);
+    if (userDepartmentId === null) {
+      return res.status(403).json({ message: "Your account is not assigned to a department." });
+    }
+    if (requestedDepartmentId !== null && requestedDepartmentId !== userDepartmentId) {
+      return res.status(403).json({ message: "You can only view agents in your department." });
+    }
+    departmentId = userDepartmentId;
   }
 
   try {
-    const agents = await ticketService.getAvailableAgents(deptId);
+    const agents = await ticketService.getAvailableAgents(departmentId);
     return res.status(200).json({ agents });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+// GET /api/tickets/department-stats
+export const getDepartmentStats = async (req: Request, res: Response) => {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ message: "Not authenticated" });
+  }
+
+  if (!["Department Lead", "System Admin", "Platform Admin"].includes(user.role)) {
+    return res.status(403).json({ message: "Forbidden: Department Lead or Admin role required." });
+  }
+
+  const requestedDept = parsePositiveInteger(req.query.department_id);
+  const userDept = parsePositiveInteger(user.department_id);
+  const targetDeptId = user.role === "Department Lead" ? userDept : (requestedDept ?? userDept);
+
+  if (targetDeptId === null) {
+    return res.status(400).json({ message: "Department ID is required." });
+  }
+
+  const days = parsePositiveInteger(req.query.days) ?? 30;
+
+  try {
+    const stats = await ticketService.getDepartmentLeadStats(targetDeptId, days);
+    return res.status(200).json(stats);
   } catch (error) {
     return handleError(res, error);
   }

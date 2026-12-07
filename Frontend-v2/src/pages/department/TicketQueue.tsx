@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
+import { ChevronDown, Star } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
 import { Badge } from "#components/ui/badge";
@@ -22,22 +23,25 @@ import {
   TableRow,
 } from "#components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
-
-/* ---------- Fake data (swap for the API later) ---------- */
+import { useAuth } from "#context/AuthContext";
+import {
+  assignTicket,
+  fetchAgents,
+  fetchTickets,
+  rerouteTicket,
+  updateTicket,
+  type TicketMovePayload,
+} from "../../services/ticketService";
+import type {
+  AgentUser,
+  Ticket as ApiTicket,
+  TicketPriority,
+} from "#types/ticket.types";
+import { MoveTicketDialog } from "#components/MoveTicket";
+import { avatarColor } from "../systemAdmin/Users";
+import { cn } from "#lib/utils";
 
 type TabName = "unassigned" | "open" | "waiting" | "pending" | "resolved";
-
-type Ticket = {
-  id: string;
-  subject: string;
-  requester: string;
-  category: string;
-  priority: "Urgent" | "High" | "Normal" | "Low";
-  sla: string | null;
-  age: string;
-  assignee: string | null;
-  tab: TabName;
-};
 
 const tabs: { value: TabName; label: string }[] = [
   { value: "unassigned", label: "Unassigned" },
@@ -47,57 +51,114 @@ const tabs: { value: TabName; label: string }[] = [
   { value: "resolved", label: "Resolved (7 days)" },
 ];
 
-const agents = [
-  { name: "Megan Fourie", open: 5 },
-  { name: "Lindiwe Shabalala", open: 8 },
-  { name: "Thabo Nkosi", open: 8 },
-  { name: "Sipho Mahlangu", open: 11 },
-];
-
-const startingTickets: Ticket[] = [
-  { id: "HD-1050", subject: "Laptop screen cracked after a fall", requester: "Kagiso Molefe", category: "Hardware", priority: "High", sla: "Breached 10m", age: "2h 10m", assignee: null, tab: "unassigned" },
-  { id: "HD-1049", subject: "Finance shared drive access", requester: "Pieter Botha", category: "Access request", priority: "Normal", sla: "Due in 35m", age: "3h 25m", assignee: null, tab: "unassigned" },
-  { id: "HD-1046", subject: "New starter: laptop & accounts for Sizwe Ndlovu", requester: "Nomvula Sithole", category: "New hardware", priority: "Normal", sla: "Due in 2h", age: "4h", assignee: null, tab: "unassigned" },
-  { id: "HD-1044", subject: "3rd floor printer in Rosebank jamming", requester: "Zanele Khumalo", category: "Printers", priority: "Normal", sla: "Due in 3h", age: "5h", assignee: null, tab: "unassigned" },
-  { id: "HD-1045", subject: "Can't log in to Sage after password change", requester: "Fatima Ismail", category: "Access request", priority: "Urgent", sla: "Breached 25m", age: "6h", assignee: "Thabo Nkosi", tab: "open" },
-  { id: "HD-1048", subject: "VPN drops every 10 minutes", requester: "Johan van Wyk", category: "Network & VPN", priority: "High", sla: "Due in 1h 54m", age: "7h", assignee: "Sipho Mahlangu", tab: "open" },
-  { id: "HD-1035", subject: "Wi-Fi drops in the Durban office canteen", requester: "Ayesha Patel", category: "Network & VPN", priority: "Normal", sla: "Due Wed 09:10", age: "1d", assignee: "Megan Fourie", tab: "waiting" },
-  { id: "HD-1039", subject: "Monitor flickers when laptop is docked", requester: "Zanele Khumalo", category: "Hardware", priority: "Low", sla: "Due Thu 10:00", age: "1d", assignee: "Lindiwe Shabalala", tab: "pending" },
-  { id: "HD-1030", subject: "Excel crashes opening the fleet costing file", requester: "Johan van Wyk", category: "Software problem", priority: "Low", sla: null, age: "3d", assignee: "Megan Fourie", tab: "resolved" },
-];
-
-/* ---------- Small helpers ---------- */
-
-function priorityClass(priority: Ticket["priority"]) {
-  if (priority === "Urgent") return "bg-red-100 text-red-700";
+function priorityClass(priority: string) {
   if (priority === "High") return "bg-orange-100 text-orange-700";
   if (priority === "Low") return "bg-slate-100 text-slate-600";
   return "bg-blue-100 text-blue-700";
 }
 
-function slaClass(sla: string) {
-  if (sla.startsWith("Breached")) return "bg-red-100 text-red-700";
-  if (sla.startsWith("Due in")) return "bg-amber-100 text-amber-800";
-  return "bg-slate-100 text-slate-600";
+function formatDuration(minutes: number): string {
+  if (minutes < 60) return `${Math.max(1, Math.round(minutes))}m`;
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  if (h < 24) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  const remH = h % 24;
+  return remH > 0 ? `${d}d ${remH}h` : `${d}d`;
+}
+
+function getAgeText(createdAt: string): string {
+  const diffMins = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(createdAt).getTime()) / 60_000),
+  );
+  return formatDuration(diffMins);
+}
+
+function getSlaInfo(t: ApiTicket): { label: string | null; className: string } {
+  if (["Resolved", "Closed", "Cancelled"].includes(t.ticket_status)) {
+    return { label: null, className: "" };
+  }
+  const dueStr =
+    t.resolution_due_at ||
+    new Date(new Date(t.created_at).getTime() + 24 * 3_600_000).toISOString();
+  const diffMs = new Date(dueStr).getTime() - Date.now();
+  const diffMins = Math.round(Math.abs(diffMs) / 60_000);
+  if (diffMs < 0) {
+    return {
+      label: `Breached ${formatDuration(diffMins)}`,
+      className: "bg-red-100 text-red-700",
+    };
+  }
+  if (diffMins <= 240) {
+    return {
+      label: `Due in ${formatDuration(diffMins)}`,
+      className: "bg-amber-100 text-amber-800",
+    };
+  }
+  return {
+    label: `Due in ${formatDuration(diffMins)}`,
+    className: "bg-slate-100 text-slate-600",
+  };
 }
 
 function initialsOf(name: string) {
   return name
     .split(" ")
-    .map((part) => part[0])
+    .filter(Boolean)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .slice(0, 2)
     .join("");
 }
 
-// The dropdown that lists the agents.
-// It is used in every row AND in the black bar.
-// The button is built inside, so you only pass what goes inside the button.
+function FeedbackStars({ rating }: { rating?: number }) {
+  if (!rating) return <span className="text-xs text-slate-400">Not rated</span>;
+  return (
+    <span
+      className="flex gap-0.5"
+      role="img"
+      aria-label={`Rated ${rating} out of 5`}
+    >
+      {[1, 2, 3, 4, 5].map((star) => (
+        <Star
+          key={star}
+          className={
+            star <= rating
+              ? "size-3 fill-amber-400 text-amber-400"
+              : "size-3 text-slate-300"
+          }
+        />
+      ))}
+    </span>
+  );
+}
+
+function getTabForTicket(t: ApiTicket): TabName | null {
+  if (t.ticket_status === "Cancelled") return null;
+  if (t.ticket_status === "Resolved" || t.ticket_status === "Closed") {
+    const refTime = new Date(
+      t.resolved_at || t.updated_at || t.created_at,
+    ).getTime();
+    if (Date.now() - refTime <= 7 * 86_400_000) return "resolved";
+    return null;
+  }
+  if (t.ticket_status === "Pending approval") return "pending";
+  if (t.ticket_status === "Waiting on employee") return "waiting";
+  if (!t.assignee_id) return "unassigned";
+  return "open";
+}
+
 function AssignMenu({
+  agents,
+  openCounts,
   onPick,
   variant = "outline",
   className,
   children,
 }: {
-  onPick: (agentName: string) => void;
+  agents: AgentUser[];
+  openCounts: Record<string, number>;
+  onPick: (agent: AgentUser) => void;
   variant?: "outline" | "ghost";
   className?: string;
   children: React.ReactNode;
@@ -109,71 +170,227 @@ function AssignMenu({
       >
         {children}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Assign to</DropdownMenuLabel>
-          {agents.map((agent) => (
-            <DropdownMenuItem
-              key={agent.name}
-              onClick={() => onPick(agent.name)}
-              className="justify-between"
-            >
-              <span>{agent.name}</span>
-              <span className="text-xs text-muted-foreground">
-                {agent.open} open
-              </span>
-            </DropdownMenuItem>
-          ))}
+          {agents.length === 0 ? (
+            <DropdownMenuItem disabled>No agents available</DropdownMenuItem>
+          ) : (
+            agents.map((agent) => {
+              const fullName = [agent.name, agent.surname]
+                .filter(Boolean)
+                .join(" ");
+              return (
+                <DropdownMenuItem
+                  key={agent.user_id}
+                  onClick={() => onPick(agent)}
+                  className="justify-between"
+                >
+                  <span className="truncate">{fullName}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {openCounts[String(agent.user_id)] ?? 0} open
+                  </span>
+                </DropdownMenuItem>
+              );
+            })
+          )}
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/* ---------- Page ---------- */
-
 export default function TicketQueue() {
-  const [tickets, setTickets] = useState(startingTickets);
-  const [activeTab, setActiveTab] = useState<TabName>("unassigned");
-  const [selected, setSelected] = useState<string[]>([]); // ids of ticked rows
+  const { user } = useAuth();
+  const navigate = useNavigate();
 
-  // Only the tickets that belong to the tab you are on
-  const visible = tickets.filter((t) => t.tab === activeTab);
+  const [tickets, setTickets] = useState<ApiTicket[]>([]);
+  const [agents, setAgents] = useState<AgentUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<TabName>("unassigned");
+  const [selected, setSelected] = useState<number[]>([]);
+
+  const [ticketToMove, setTicketToMove] = useState<ApiTicket | null>(null);
+
+  const deptId = user?.department_id ?? undefined;
+
+  const loadData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const requestedDepartmentId = Number(deptId);
+      const agentsPromise =
+        Number.isSafeInteger(requestedDepartmentId) && requestedDepartmentId > 0
+          ? fetchAgents(requestedDepartmentId)
+          : Promise.resolve([]);
+      const [ticketsRes, agentsList] = await Promise.all([
+        fetchTickets({ limit: 100 }),
+        agentsPromise,
+      ]);
+      setTickets(ticketsRes.tickets || []);
+      setAgents(
+        agentsList.filter(
+          (agent) =>
+            agent.role === "Agent" &&
+            Number(agent.department_id) === requestedDepartmentId,
+        ),
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load ticket queue.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [deptId]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return loadData();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadData]);
+
+  const openCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const t of tickets) {
+      if (
+        t.assignee_id &&
+        !["Resolved", "Closed", "Cancelled"].includes(t.ticket_status)
+      ) {
+        const key = String(t.assignee_id);
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [tickets]);
+
+  const visible = useMemo(
+    () => tickets.filter((t) => getTabForTicket(t) === activeTab),
+    [tickets, activeTab],
+  );
+
+  const activeCount = useMemo(
+    () =>
+      tickets.filter(
+        (t) => !["Resolved", "Closed", "Cancelled"].includes(t.ticket_status),
+      ).length,
+    [tickets],
+  );
+
   const allTicked =
-    visible.length > 0 && visible.every((t) => selected.includes(t.id));
-  const activeCount = tickets.filter((t) => t.tab !== "resolved").length;
+    visible.length > 0 && visible.every((t) => selected.includes(t.ticket_id));
 
   function countFor(tab: TabName) {
-    return tickets.filter((t) => t.tab === tab).length;
+    return tickets.filter((t) => getTabForTicket(t) === tab).length;
   }
 
   function changeTab(tab: TabName) {
     setActiveTab(tab);
-    setSelected([]); // clear ticks when you switch tabs
+    setSelected([]);
   }
 
-  function toggleOne(id: string) {
+  function toggleOne(id: number) {
     setSelected((now) =>
       now.includes(id) ? now.filter((x) => x !== id) : [...now, id],
     );
   }
 
-  // Give one or many tickets to an agent
-  function assign(ids: string[], agentName: string) {
-    setTickets((now) =>
-      now.map((t) =>
-        ids.includes(t.id)
-          ? {
-              ...t,
-              assignee: agentName,
-              // an unassigned ticket moves to the Open tab once it has an owner
-              tab: t.tab === "unassigned" ? "open" : t.tab,
-            }
-          : t,
-      ),
-    );
-    setSelected([]);
+  async function assign(ids: number[], agent: AgentUser) {
+    try {
+      setBusy(true);
+      setError(null);
+      await Promise.all(
+        ids.map((id) => assignTicket(id, String(agent.user_id))),
+      );
+      setSelected([]);
+      await loadData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to assign ticket(s).",
+      );
+    } finally {
+      setBusy(false);
+    }
   }
+
+  async function bulkSetPriority(priority: TicketPriority) {
+    if (selected.length === 0) return;
+    try {
+      setBusy(true);
+      setError(null);
+      await Promise.all(selected.map((id) => updateTicket(id, { priority })));
+      setSelected([]);
+      await loadData();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update priority.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleMove(payload: TicketMovePayload) {
+    try {
+      setBusy(true);
+      setError(null);
+      await rerouteTicket(payload);
+      setTicketToMove(null);
+      const movedTicketId = Number(
+        String(payload.ticketId).replace(/^HD-/i, ""),
+      );
+      setSelected((current) => current.filter((id) => id !== movedTicketId));
+      await loadData();
+    } catch (err) {
+      if (err instanceof Error) throw err;
+      throw new Error("Failed to move ticket.", { cause: err });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleExportCsv() {
+    const rows = [
+      [
+        "Ref",
+        "Title",
+        "Requester",
+        "Category",
+        "Priority",
+        "Status",
+        "Assignee",
+        "Created",
+      ],
+      ...visible.map((t) => [
+        `HD-${t.ticket_id}`,
+        `"${(t.title || "").replace(/"/g, '""')}"`,
+        `"${(t.requester_name || "").replace(/"/g, '""')}"`,
+        `"${(t.category_name || "—").replace(/"/g, '""')}"`,
+        t.ticket_priority,
+        t.ticket_status,
+        `"${(t.assignee_name || "Unassigned").replace(/"/g, '""')}"`,
+        t.created_at,
+      ]),
+    ];
+    const csv = rows.map((r) => r.join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `tickets-${activeTab}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const deptName =
+    user?.department_name || tickets[0]?.department_name || "Department";
 
   return (
     <div className="space-y-4 p-6">
@@ -182,13 +399,25 @@ export default function TicketQueue() {
         <div>
           <h1 className="text-xl font-semibold">All tickets</h1>
           <p className="text-sm text-muted-foreground">
-            IT Support · {activeCount} active tickets
+            {deptName} · {activeCount} active{" "}
+            {activeCount === 1 ? "ticket" : "tickets"}
           </p>
         </div>
-        <Button variant="outline" size="sm">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handleExportCsv}
+          disabled={visible.length === 0}
+        >
           Export
         </Button>
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
 
       {/* Tabs with counts */}
       <Tabs
@@ -214,28 +443,44 @@ export default function TicketQueue() {
           <span className="mx-2 h-4 w-px bg-white/30" />
 
           <AssignMenu
-            onPick={(name) => assign(selected, name)}
+            agents={agents}
+            openCounts={openCounts}
+            onPick={(agent) => assign(selected, agent)}
             variant="ghost"
             className="text-white hover:bg-white/10 hover:text-white"
           >
             Assign <ChevronDown className="ml-1 size-3" />
           </AssignMenu>
 
-          {/* These two don't do anything yet - we will wire them up next */}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-white hover:bg-white/10 hover:text-white"
-          >
-            Set priority
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-white hover:bg-white/10 hover:text-white"
-          >
-            Move department
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  className="text-white hover:bg-white/10 hover:text-white"
+                />
+              }
+            >
+              Set priority <ChevronDown className="ml-1 size-3" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Priority</DropdownMenuLabel>
+                {(["Urgent", "High", "Medium", "Low"] as TicketPriority[]).map(
+                  (p) => (
+                    <DropdownMenuItem
+                      key={p}
+                      onClick={() => bulkSetPriority(p)}
+                    >
+                      {p}
+                    </DropdownMenuItem>
+                  ),
+                )}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       )}
 
@@ -248,7 +493,7 @@ export default function TicketQueue() {
                 <Checkbox
                   checked={allTicked}
                   onCheckedChange={(checked) =>
-                    setSelected(checked ? visible.map((t) => t.id) : [])
+                    setSelected(checked ? visible.map((t) => t.ticket_id) : [])
                   }
                   aria-label="Select all tickets"
                 />
@@ -260,83 +505,150 @@ export default function TicketQueue() {
               <TableHead>SLA</TableHead>
               <TableHead>Age</TableHead>
               <TableHead>Assignee</TableHead>
+              <TableHead>
+                {activeTab === "resolved" ? "CSAT rating" : "Actions"}
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {visible.length === 0 && (
+            {loading && tickets.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={8}
+                  colSpan={9}
+                  className="py-10 text-center text-sm text-muted-foreground"
+                >
+                  Loading tickets…
+                </TableCell>
+              </TableRow>
+            ) : visible.length === 0 ? (
+              <TableRow>
+                <TableCell
+                  colSpan={9}
                   className="py-10 text-center text-sm text-muted-foreground"
                 >
                   No tickets in this tab.
                 </TableCell>
               </TableRow>
-            )}
-
-            {visible.map((t) => (
-              <TableRow
-                key={t.id}
-                data-state={selected.includes(t.id) ? "selected" : undefined}
-              >
-                <TableCell>
-                  <Checkbox
-                    checked={selected.includes(t.id)}
-                    onCheckedChange={() => toggleOne(t.id)}
-                    aria-label={`Select ${t.id}`}
-                  />
-                </TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">
-                  {t.id}
-                </TableCell>
-                <TableCell>
-                  <p className="text-sm font-medium">{t.subject}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {t.requester}
-                  </p>
-                </TableCell>
-                <TableCell className="text-sm">{t.category}</TableCell>
-                <TableCell>
-                  <Badge className={priorityClass(t.priority)}>
-                    {t.priority}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  {t.sla ? (
-                    <Badge className={slaClass(t.sla)}>{t.sla}</Badge>
-                  ) : (
-                    "-"
-                  )}
-                </TableCell>
-                <TableCell className="text-sm text-muted-foreground">
-                  {t.age}
-                </TableCell>
-                <TableCell>
-                  <AssignMenu
-                    onPick={(name) => assign([t.id], name)}
-                    variant="outline"
-                    className="h-8"
+            ) : (
+              visible.map((t) => {
+                const sla = getSlaInfo(t);
+                return (
+                  <TableRow
+                    key={t.ticket_id}
+                    data-state={
+                      selected.includes(t.ticket_id) ? "selected" : undefined
+                    }
                   >
-                    {t.assignee ? (
-                      <>
-                        <Avatar className="mr-1.5 size-5">
-                          <AvatarFallback className="text-[9px]">
-                            {initialsOf(t.assignee)}
-                          </AvatarFallback>
-                        </Avatar>
-                        {t.assignee.split(" ")[0]}
-                      </>
-                    ) : (
-                      "Unassigned"
-                    )}
-                    <ChevronDown className="ml-1 size-3" />
-                  </AssignMenu>
-                </TableCell>
-              </TableRow>
-            ))}
+                    <TableCell>
+                      <Checkbox
+                        checked={selected.includes(t.ticket_id)}
+                        onCheckedChange={() => toggleOne(t.ticket_id)}
+                        aria-label={`Select HD-${t.ticket_id}`}
+                      />
+                    </TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">
+                      HD-{t.ticket_id}
+                    </TableCell>
+                    <TableCell>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigate(`/department-lead/tickets/${t.ticket_id}`)
+                        }
+                        className="text-left hover:underline"
+                      >
+                        <p className="text-sm font-medium">{t.title}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {t.requester_name || "Unknown"}
+                        </p>
+                      </button>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {t.category_name || "—"}
+                    </TableCell>
+                    <TableCell>
+                      <Badge className={priorityClass(t.ticket_priority)}>
+                        {t.ticket_priority}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      {sla.label ? (
+                        <Badge className={sla.className}>{sla.label}</Badge>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {getAgeText(t.created_at)}
+                    </TableCell>
+                    <TableCell>
+                      <AssignMenu
+                        agents={agents}
+                        openCounts={openCounts}
+                        onPick={(agent) => assign([t.ticket_id], agent)}
+                        variant="outline"
+                        className="h-8"
+                      >
+                        {t.assignee_name ? (
+                          <>
+                            <Avatar className="mr-1.5 size-5">
+                              <AvatarFallback
+                                className={cn(
+                                  "text-[8px] font-semibold text-white",
+                                  avatarColor(user.user_id),
+                                )}
+                              >
+                                {initialsOf(t.assignee_name)}
+                              </AvatarFallback>
+                            </Avatar>
+                            {t.assignee_name.split(" ")[0]}
+                          </>
+                        ) : (
+                          "Unassigned"
+                        )}
+                        <ChevronDown className="ml-1 size-3" />
+                      </AssignMenu>
+                    </TableCell>
+                    <TableCell>
+                      {activeTab === "resolved" ? (
+                        <FeedbackStars rating={t.feedback?.rating} />
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || t.ticket_department_id == null}
+                          onClick={() => setTicketToMove(t)}
+                          aria-label={`Move HD-${t.ticket_id} to another department`}
+                        >
+                          Move
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })
+            )}
           </TableBody>
         </Table>
       </div>
+
+      {ticketToMove && (
+        <MoveTicketDialog
+          open={ticketToMove !== null}
+          onOpenChange={(open) => {
+            if (!open && !busy) setTicketToMove(null);
+          }}
+          ticket={{
+            id: `HD-${ticketToMove.ticket_id}`,
+            subject: ticketToMove.title,
+            departmentId: ticketToMove.ticket_department_id,
+            department: ticketToMove.department_name || deptName,
+            requesterName: ticketToMove.requester_name || "there",
+          }}
+          onMove={handleMove}
+        />
+      )}
     </div>
   );
 }

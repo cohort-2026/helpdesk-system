@@ -31,6 +31,14 @@ const TICKET_SELECT_FIELDS = `
   t.assignee_id,
   t.step,
   t.extra_fields,
+  t.first_response_due_at,
+  t.resolution_due_at,
+  t.first_responded_at,
+  t.resolved_at,
+  t.approval_decision,
+  t.approval_reason,
+  t.approved_by,
+  t.approved_at,
   t.created_at,
   t.updated_at,
   t.deleted_at,
@@ -48,6 +56,7 @@ const TICKET_SELECT_FIELDS = `
   rt.request_type_name,
   TRIM(CONCAT(req_u.name, ' ', req_u.surname)) AS requester_name,
   req_u.email AS requester_email,
+  req_d.department_name AS requester_department_name,
   TRIM(CONCAT(asg_u.name, ' ', asg_u.surname)) AS assignee_name,
   asg_u.email AS assignee_email
 `;
@@ -75,6 +84,7 @@ const TICKET_JOINS = `
   LEFT JOIN category c ON t.ticket_category_id = c.category_id
   LEFT JOIN request_type rt ON t.ticket_request_type_id = rt.request_type_id
   LEFT JOIN users req_u ON t.requester_id = req_u.user_id
+  LEFT JOIN department req_d ON req_u.department_id = req_d.department_id
   LEFT JOIN users asg_u ON t.assignee_id = asg_u.user_id
 `;
 
@@ -113,6 +123,10 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
     extra_fields = {},
   } = dto;
 
+  const firstResponseHours = priority === "High" ? 2 : priority === "Medium" ? 4 : 8;
+  const resolutionHours = priority === "High" ? 8 : priority === "Medium" ? 24 : 48;
+  const startSlaClock = status !== "Pending approval";
+
   const insertResult = await pool.query(
     `WITH ticket_clock AS (
        SELECT NOW() AS created_at
@@ -129,6 +143,8 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
       assignee_id,
       step,
       extra_fields,
+      first_response_due_at,
+      resolution_due_at,
       created_at,
       updated_at,
       first_response_due_at,
@@ -144,19 +160,35 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
     FROM ticket_clock
     JOIN sla_policy policy ON policy.priority = $6
     RETURNING ticket_id`,
-    [
-      title,
-      description,
-      department_id,
-      category_id,
-      request_type_id,
-      priority,
-      status,
-      requester_id,
-      assignee_id,
-      step,
-      JSON.stringify(extra_fields || {})
-    ]
+    startSlaClock
+      ? [
+          title,
+          description,
+          department_id,
+          category_id,
+          request_type_id,
+          priority,
+          status,
+          requester_id,
+          assignee_id,
+          step,
+          JSON.stringify(extra_fields || {}),
+          firstResponseHours,
+          resolutionHours
+        ]
+      : [
+          title,
+          description,
+          department_id,
+          category_id,
+          request_type_id,
+          priority,
+          status,
+          requester_id,
+          assignee_id,
+          step,
+          JSON.stringify(extra_fields || {})
+        ]
   );
 
   if (!insertResult.rows[0]) {
@@ -179,6 +211,7 @@ export const getTickets = async (
     department_id,
     creator_id,
     assignee_id,
+    approval_decision,
     search,
     page = 1,
     limit = 10,
@@ -226,6 +259,14 @@ export const getTickets = async (
   if (assignee_id) {
     conditions.push(`t.assignee_id = $${paramIndex++}`);
     values.push(assignee_id);
+  }
+
+  // Filter by approval decision
+  if (approval_decision === "decided") {
+    conditions.push(`t.approval_decision IS NOT NULL`);
+  } else if (approval_decision) {
+    conditions.push(`LOWER(t.approval_decision) = LOWER($${paramIndex++})`);
+    values.push(approval_decision);
   }
 
   // Search by title or description
@@ -1044,6 +1085,14 @@ export const addComment = async (
   newComment.author_email = currentUser.email;
   newComment.author_role = currentUser.role;
 
+  // Record first response timestamp if staff posts a public comment
+  if (!isInternal && currentUser.role !== "Employee") {
+    await pool.query(
+      `UPDATE ticket SET first_responded_at = COALESCE(first_responded_at, NOW()) WHERE ticket_id = $1`,
+      [ticketId]
+    );
+  }
+
   // Also maintain internal_note table for backward compatibility if it is an internal note
   if (isInternal) {
     try {
@@ -1384,6 +1433,7 @@ export const updateTicketStatus = async (
     case "Cancelled": nextStep = -1; break;
   }
 
+  const isResolved = newStatus === "Resolved" || newStatus === "Closed";
   await pool.query(
     `UPDATE ticket
      SET ticket_status = $1,
@@ -1446,12 +1496,25 @@ export const approveTicket = async (
     };
   }
 
-  // When approved: transition to In progress if assigned, otherwise Open
+  // When approved: transition to In progress if assigned, otherwise Open, and start SLA clock if not started
   const nextStatus: TicketStatus = existingTicket.assignee_id ? "In progress" : "Open";
+  const priority = existingTicket.ticket_priority || "Medium";
+  const firstResponseHours = priority === "High" ? 2 : priority === "Medium" ? 4 : 8;
+  const resolutionHours = priority === "High" ? 8 : priority === "Medium" ? 24 : 48;
 
   await pool.query(
-    "UPDATE ticket SET ticket_status = $1, updated_at = NOW() WHERE ticket_id = $2",
-    [nextStatus, ticketId]
+    `UPDATE ticket
+     SET ticket_status = $1,
+         approval_decision = 'approved',
+         approval_reason = $2,
+         approved_by = $3,
+         approved_at = NOW(),
+         first_response_due_at = COALESCE(first_response_due_at, NOW() + ($4 || ' hours')::interval),
+         resolution_due_at = COALESCE(resolution_due_at, NOW() + ($5 || ' hours')::interval),
+         step = CASE WHEN step = 0 AND assignee_id IS NOT NULL THEN 1 ELSE step END,
+         updated_at = NOW()
+     WHERE ticket_id = $6`,
+    [nextStatus, note?.trim() || null, currentUser.user_id, firstResponseHours, resolutionHours, ticketId]
   );
 
   // Add internal audit note
@@ -1495,10 +1558,18 @@ export const rejectTicket = async (
     };
   }
 
-  // Reject moves to Cancelled
+  // Reject moves to Cancelled and records decision
   await pool.query(
-    "UPDATE ticket SET ticket_status = 'Cancelled', updated_at = NOW() WHERE ticket_id = $1",
-    [ticketId]
+    `UPDATE ticket
+     SET ticket_status = 'Cancelled',
+         approval_decision = 'rejected',
+         approval_reason = $1,
+         approved_by = $2,
+         approved_at = NOW(),
+         step = -1,
+         updated_at = NOW()
+     WHERE ticket_id = $3`,
+    [reason?.trim() || null, currentUser.user_id, ticketId]
   );
 
   const authorName = `${currentUser.name} ${currentUser.surname || ""}`.trim();
@@ -1515,12 +1586,14 @@ export const rejectTicket = async (
 };
 
 export const getAvailableAgents = async (departmentId?: number | null) => {
-  const conditions = ["u.active = true", "u.role IN ('Agent', 'Department Lead', 'System Admin', 'Platform Admin')"];
+  const conditions = ["u.active = true"];
   const params: any[] = [];
 
   if (departmentId !== undefined && departmentId !== null) {
-    conditions.push("(u.department_id = $1 OR u.role IN ('System Admin', 'Platform Admin'))");
+    conditions.push("u.role = 'Agent'", "u.department_id = $1");
     params.push(departmentId);
+  } else {
+    conditions.push("u.role IN ('Agent', 'Department Lead', 'System Admin', 'Platform Admin')");
   }
 
   const res = await pool.query(
@@ -1533,5 +1606,249 @@ export const getAvailableAgents = async (departmentId?: number | null) => {
   );
 
   return res.rows;
+};
+
+export const getDepartmentLeadStats = async (departmentId: number, days: number = 30) => {
+  const safeDays = Math.min(Math.max(Number(days) || 30, 1), 365);
+
+  const [
+    deptRes,
+    kpiRes,
+    slaRes,
+    csatRes,
+    approvalsRes,
+    urgentRes,
+    agentsRes,
+    byStatusRes,
+    byPriorityRes,
+    byCategoryRes,
+  ] = await Promise.all([
+    pool.query("SELECT department_id, department_name FROM department WHERE department_id = $1", [departmentId]),
+    pool.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE ticket_status NOT IN ('Resolved', 'Closed', 'Cancelled'))::int AS open_backlog,
+         COUNT(*) FILTER (WHERE ticket_status NOT IN ('Resolved', 'Closed', 'Cancelled', 'Pending approval') AND assignee_id IS NULL)::int AS unassigned_count,
+         MIN(created_at) FILTER (WHERE ticket_status NOT IN ('Resolved', 'Closed', 'Cancelled', 'Pending approval') AND assignee_id IS NULL) AS oldest_unassigned_at,
+         COUNT(*) FILTER (
+           WHERE ticket_status NOT IN ('Resolved', 'Closed', 'Cancelled', 'Pending approval')
+             AND (
+               (resolution_due_at IS NOT NULL AND resolution_due_at < NOW())
+               OR (resolution_due_at IS NULL AND created_at < NOW() - INTERVAL '24 hours')
+             )
+         )::int AS breached_count,
+         COUNT(*) FILTER (WHERE created_at >= NOW() - ($2 || ' days')::interval)::int AS total_in_range,
+         COUNT(*) FILTER (WHERE ticket_status IN ('Resolved', 'Closed') AND COALESCE(resolved_at, updated_at) >= NOW() - ($2 || ' days')::interval)::int AS resolved_in_range
+       FROM ticket
+       WHERE ticket_department_id = $1 AND deleted_at IS NULL`,
+      [departmentId, safeDays]
+    ),
+    pool.query(
+      `WITH first_replies AS (
+         SELECT
+           t.ticket_id,
+           t.created_at,
+           t.first_response_due_at,
+           t.resolution_due_at,
+           t.ticket_status,
+           COALESCE(t.resolved_at, t.updated_at) AS resolved_ts,
+           COALESCE(
+             t.first_responded_at,
+             (
+               SELECT MIN(c.created_at)
+               FROM comment c
+               JOIN users cu ON c.author_id = cu.user_id
+               WHERE c.ticket_id = t.ticket_id AND c.is_internal = false AND cu.role != 'Employee'
+             )
+           ) AS first_resp_ts
+         FROM ticket t
+         WHERE t.ticket_department_id = $1
+           AND t.deleted_at IS NULL
+           AND t.created_at >= NOW() - ($2 || ' days')::interval
+       )
+       SELECT
+         ROUND(AVG(EXTRACT(EPOCH FROM (first_resp_ts - created_at)) / 60) FILTER (WHERE first_resp_ts IS NOT NULL))::int AS avg_first_response_minutes,
+         ROUND(
+           100.0 * COUNT(*) FILTER (
+             WHERE first_resp_ts IS NOT NULL
+               AND first_resp_ts <= COALESCE(first_response_due_at, created_at + INTERVAL '4 hours')
+           ) / NULLIF(COUNT(*) FILTER (WHERE first_resp_ts IS NOT NULL), 0)
+         )::int AS first_response_sla_pct,
+         ROUND(AVG(EXTRACT(EPOCH FROM (resolved_ts - created_at)) / 60) FILTER (WHERE ticket_status IN ('Resolved', 'Closed')))::int AS avg_resolution_minutes,
+         ROUND(
+           100.0 * COUNT(*) FILTER (
+             WHERE ticket_status IN ('Resolved', 'Closed')
+               AND resolved_ts <= COALESCE(resolution_due_at, created_at + INTERVAL '24 hours')
+           ) / NULLIF(COUNT(*) FILTER (WHERE ticket_status IN ('Resolved', 'Closed')), 0)
+         )::int AS resolution_sla_pct
+       FROM first_replies`,
+      [departmentId, safeDays]
+    ),
+    pool.query(
+      `SELECT
+         COUNT(*)::int AS csat_count,
+         ROUND(100.0 * COUNT(*) FILTER (WHERE fb.rating >= 4) / NULLIF(COUNT(*), 0))::int AS csat_pct,
+         ROUND(AVG(fb.rating)::numeric, 1) AS avg_rating
+       FROM ticket_feedback fb
+       JOIN ticket t ON t.ticket_id = fb.ticket_id
+       WHERE t.ticket_department_id = $1
+         AND t.deleted_at IS NULL
+         AND fb.created_at >= NOW() - ($2 || ' days')::interval`,
+      [departmentId, safeDays]
+    ),
+    pool.query(
+      `SELECT
+         COUNT(*)::int AS pending_count,
+         MIN(created_at) AS oldest_pending_at
+       FROM ticket
+       WHERE ticket_department_id = $1
+         AND deleted_at IS NULL
+         AND ticket_status = 'Pending approval'`,
+      [departmentId]
+    ),
+    pool.query(
+      `SELECT
+         t.ticket_id,
+         t.title,
+         t.ticket_priority,
+         t.ticket_status,
+         t.assignee_id,
+         TRIM(CONCAT(u.name, ' ', u.surname)) AS assignee_name,
+         t.created_at,
+         t.first_response_due_at,
+         t.resolution_due_at
+       FROM ticket t
+       LEFT JOIN users u ON t.assignee_id = u.user_id
+       WHERE t.ticket_department_id = $1
+         AND t.deleted_at IS NULL
+         AND t.ticket_status NOT IN ('Resolved', 'Closed', 'Cancelled', 'Pending approval')
+       ORDER BY
+         COALESCE(t.resolution_due_at, t.created_at + INTERVAL '24 hours') ASC
+       LIMIT 6`,
+      [departmentId]
+    ),
+    pool.query(
+      `SELECT
+         u.user_id,
+         u.name,
+         u.surname,
+         u.email,
+         u.role,
+         u.active,
+         COUNT(t.ticket_id) FILTER (WHERE t.ticket_status IN ('Open', 'In progress'))::int AS open_count,
+         COUNT(t.ticket_id) FILTER (WHERE t.ticket_status = 'Waiting on employee')::int AS waiting_count,
+         COUNT(t.ticket_id) FILTER (
+           WHERE t.ticket_status NOT IN ('Resolved', 'Closed', 'Cancelled', 'Pending approval')
+             AND (
+               (t.resolution_due_at IS NOT NULL AND t.resolution_due_at < NOW())
+               OR (t.resolution_due_at IS NULL AND t.created_at < NOW() - INTERVAL '24 hours')
+             )
+         )::int AS breached_count,
+         COUNT(t.ticket_id) FILTER (
+           WHERE t.ticket_status IN ('Resolved', 'Closed')
+             AND COALESCE(t.resolved_at, t.updated_at) >= NOW() - INTERVAL '7 days'
+         )::int AS resolved_7d_count,
+         ROUND(AVG(
+           EXTRACT(EPOCH FROM (
+             COALESCE(
+               t.first_responded_at,
+               (
+                 SELECT MIN(c.created_at)
+                 FROM comment c
+                 JOIN users cu ON c.author_id = cu.user_id
+                 WHERE c.ticket_id = t.ticket_id AND c.is_internal = false AND cu.role != 'Employee'
+               )
+             ) - t.created_at
+           )) / 60
+         ) FILTER (
+           WHERE COALESCE(
+             t.first_responded_at,
+             (
+               SELECT MIN(c.created_at)
+               FROM comment c
+               JOIN users cu ON c.author_id = cu.user_id
+               WHERE c.ticket_id = t.ticket_id AND c.is_internal = false AND cu.role != 'Employee'
+             )
+           ) IS NOT NULL
+         ))::int AS avg_first_response_minutes,
+         (
+           SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE fb.rating >= 4) / NULLIF(COUNT(*), 0))::int
+           FROM ticket_feedback fb
+           JOIN ticket ft ON ft.ticket_id = fb.ticket_id
+           WHERE ft.assignee_id = u.user_id AND ft.ticket_department_id = $1 AND ft.deleted_at IS NULL
+         ) AS csat_pct,
+         (
+           SELECT COUNT(*)::int
+           FROM ticket_feedback fb
+           JOIN ticket ft ON ft.ticket_id = fb.ticket_id
+           WHERE ft.assignee_id = u.user_id AND ft.ticket_department_id = $1 AND ft.deleted_at IS NULL
+         ) AS csat_count
+       FROM users u
+       LEFT JOIN ticket t ON t.assignee_id = u.user_id AND t.ticket_department_id = $1 AND t.deleted_at IS NULL
+       WHERE u.department_id = $1
+         AND u.role IN ('Agent', 'Department Lead')
+       GROUP BY u.user_id, u.name, u.surname, u.email, u.role, u.active
+       ORDER BY u.role ASC, u.name ASC`,
+      [departmentId]
+    ),
+    pool.query(
+      `SELECT ticket_status::text AS status, COUNT(*)::int AS count
+       FROM ticket
+       WHERE ticket_department_id = $1 AND deleted_at IS NULL AND created_at >= NOW() - ($2 || ' days')::interval
+       GROUP BY ticket_status`,
+      [departmentId, safeDays]
+    ),
+    pool.query(
+      `SELECT ticket_priority::text AS priority, COUNT(*)::int AS count
+       FROM ticket
+       WHERE ticket_department_id = $1 AND deleted_at IS NULL AND created_at >= NOW() - ($2 || ' days')::interval
+       GROUP BY ticket_priority`,
+      [departmentId, safeDays]
+    ),
+    pool.query(
+      `SELECT COALESCE(c.category_name, 'Uncategorized') AS category, COUNT(*)::int AS count
+       FROM ticket t
+       LEFT JOIN category c ON t.ticket_category_id = c.category_id
+       WHERE t.ticket_department_id = $1 AND t.deleted_at IS NULL AND t.created_at >= NOW() - ($2 || ' days')::interval
+       GROUP BY c.category_name
+       ORDER BY count DESC`,
+      [departmentId, safeDays]
+    ),
+  ]);
+
+  const k = kpiRes.rows[0] || {};
+  const s = slaRes.rows[0] || {};
+  const c = csatRes.rows[0] || {};
+  const a = approvalsRes.rows[0] || {};
+
+  return {
+    department: deptRes.rows[0] || { department_id: departmentId, department_name: "Department" },
+    days: safeDays,
+    kpis: {
+      openBacklog: k.open_backlog ?? 0,
+      unassignedCount: k.unassigned_count ?? 0,
+      oldestUnassignedAt: k.oldest_unassigned_at ?? null,
+      breachedCount: k.breached_count ?? 0,
+      avgFirstResponseMinutes: s.avg_first_response_minutes ?? null,
+      firstResponseSlaPct: s.first_response_sla_pct ?? null,
+      avgResolutionMinutes: s.avg_resolution_minutes ?? null,
+      resolutionSlaPct: s.resolution_sla_pct ?? null,
+      csatPct: c.csat_pct ?? null,
+      csatCount: c.csat_count ?? 0,
+      avgRating: c.avg_rating ? Number(c.avg_rating) : null,
+      totalInRange: k.total_in_range ?? 0,
+      resolvedInRange: k.resolved_in_range ?? 0,
+    },
+    approvals: {
+      pendingCount: a.pending_count ?? 0,
+      oldestPendingAt: a.oldest_pending_at ?? null,
+    },
+    urgentTickets: urgentRes.rows,
+    agents: agentsRes.rows,
+    reports: {
+      byStatus: byStatusRes.rows,
+      byPriority: byPriorityRes.rows,
+      byCategory: byCategoryRes.rows,
+    },
+  };
 };
 

@@ -90,6 +90,7 @@ function toUiTicket(t: ApiTicket): Ticket {
     resolutionTargetMinutes: t.resolution_target_minutes,
     dueSoonPercent: t.sla_due_soon_percent,
     tags:          [],
+    feedback:      t.feedback,
     created,
   }
 }
@@ -163,6 +164,7 @@ export default function TicketInbox() {
   const { id } = useParams()          // e.g. "1048" from /agent/tickets/1048
   const navigate = useNavigate()
   const { user } = useAuth()
+  const isAgent = user?.role === "Agent"
 
   const userId       = user?.id || user?.user_id || ""
   const agentName    = [user?.name, user?.surname].filter(Boolean).join(" ") || "Agent"
@@ -407,13 +409,17 @@ export default function TicketInbox() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-white text-slate-900">
-      <AgentSidebar activePath="/agent/open" myOpenCount={myOpenCount} />
+      {isAgent && (
+        <AgentSidebar activePath="/agent/open" myOpenCount={myOpenCount} />
+      )}
 
-      <TicketListPane
-        tickets={uiTickets}
-        selectedId={normalizedId}
-        loading={listLoading}
-      />
+      {isAgent && (
+        <TicketListPane
+          tickets={uiTickets}
+          selectedId={normalizedId}
+          loading={listLoading}
+        />
+      )}
 
       {activeTicket ? (
         <>

@@ -28,6 +28,7 @@ export type Ticket = {
   resolutionTargetMinutes?: number | null
   dueSoonPercent?: number
   tags: string[]
+  feedback?: { rating?: number | null; comment?: string | null } | null
   created: string
   related?: { id: string; title: string }
 }

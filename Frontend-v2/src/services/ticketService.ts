@@ -10,6 +10,7 @@ import type {
   TicketEvent,
   TicketFeedback,
   AgentUser,
+  DepartmentLeadStats,
 } from "../types/ticket.types";
 import type { Category } from "./categoryService";
 
@@ -84,6 +85,7 @@ export const fetchTickets = async (
       params.department_id = filters.department_id;
     if (filters.creator_id) params.creator_id = filters.creator_id;
     if (filters.assignee_id) params.assignee_id = filters.assignee_id;
+    if (filters.approval_decision) params.approval_decision = filters.approval_decision;
     if (filters.search) params.search = filters.search;
     if (filters.page) params.page = filters.page;
     if (filters.limit) params.limit = filters.limit;
@@ -395,6 +397,23 @@ export const rerouteTicket = async ({
       }
     );
     return response.data.ticket;
+  } catch (error) {
+    throw new Error(extractErrorMessage(error), { cause: error });
+  }
+};
+
+/**
+ * Fetch department lead dashboard stats, agent workload, SLA, and report breakdowns.
+ * GET /api/tickets/department-stats
+ */
+export const fetchDepartmentStats = async (
+  days: number = 30
+): Promise<DepartmentLeadStats> => {
+  try {
+    const response = await api.get<DepartmentLeadStats>("/tickets/department-stats", {
+      params: { days },
+    });
+    return response.data;
   } catch (error) {
     throw new Error(extractErrorMessage(error), { cause: error });
   }

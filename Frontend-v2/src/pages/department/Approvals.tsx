@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
 import { Badge } from "#components/ui/badge";
@@ -22,111 +22,132 @@ import {
 } from "#components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
 import { Textarea } from "#components/ui/textarea";
-
-/* ---------- Fake data (swap for the API later) ---------- */
+import { useAuth } from "#context/AuthContext";
+import {
+  approveTicket,
+  fetchTickets,
+  rejectTicket,
+} from "../../services/ticketService";
+import type { Ticket as ApiTicket } from "#types/ticket.types";
+import { fetchCategories, type CategoryField } from "../../services/categoryService";
+import { avatarColor } from "../systemAdmin/Users";
+import { cn } from "#lib/utils";
 
 type Choice = "approve" | "reject";
 type TabName = "waiting" | "decided";
 
-type ApprovalRequest = {
-  id: string;
-  title: string;
-  requester: string;
-  place: string; // department and office
-  type: string;
-  cost: string;
-  waiting: string;
-  details: { label: string; value: string }[];
-  // These are filled in once the lead decides
-  decision?: "approved" | "rejected";
-  reason?: string;
-};
-
-const startingRequests: ApprovalRequest[] = [
-  {
-    id: "HD-1052",
-    title: "Adobe Acrobat Pro licence",
-    requester: "Ayesha Patel",
-    place: "Marketing, Durban",
-    type: "Software purchase",
-    cost: "R 3 960 / yr",
-    waiting: "2h",
-    details: [
-      { label: "Software", value: "Adobe Acrobat Pro (annual)" },
-      { label: "Cost", value: "R 3 960 per year · Marketing cost centre" },
-      {
-        label: "Business reason",
-        value:
-          "I edit and sign supplier contracts every day. The free reader can't edit or combine PDFs, so I print, sign and scan.",
-      },
-      { label: "Needed by", value: "Fri 20 Nov 2026" },
-    ],
-  },
-  {
-    id: "HD-1047",
-    title: "New starter laptop for Sizwe Ndlovu",
-    requester: "Nomvula Sithole",
-    place: "Human Resources",
-    type: "New hardware",
-    cost: "R 18 500",
-    waiting: "5h",
-    details: [
-      { label: "Item", value: "Business laptop, 16GB memory" },
-      { label: "Cost", value: "R 18 500 · HR cost centre" },
-      {
-        label: "Business reason",
-        value: "Sizwe starts on Monday and needs a laptop and accounts ready.",
-      },
-      { label: "Needed by", value: "Mon 23 Nov 2026" },
-    ],
-  },
-  {
-    id: "HD-1040",
-    title: "Access to the Finance reporting folder",
-    requester: "Lerato Mokoena",
-    place: "Finance, Rosebank",
-    type: "Access request",
-    cost: "—",
-    waiting: "1d",
-    details: [
-      { label: "Folder", value: "Finance reporting (shared drive)" },
-      { label: "Cost", value: "No cost" },
-      {
-        label: "Business reason",
-        value: "I need to read the monthly reports to prepare the board pack.",
-      },
-      { label: "Needed by", value: "Wed 18 Nov 2026" },
-    ],
-  },
-];
-
-/* ---------- Small helper ---------- */
-
 function initialsOf(name: string) {
   return name
     .split(" ")
-    .map((part) => part[0])
+    .filter(Boolean)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .slice(0, 2)
     .join("");
 }
 
-/* ---------- Page ---------- */
+function formatWaiting(createdAt: string): string {
+  const diffMins = Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 60_000));
+  if (diffMins < 60) return `${Math.max(1, diffMins)}m`;
+  const h = Math.floor(diffMins / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+}
+
+function getDateFromExtraFields(
+  extra?: Record<string, unknown>,
+  fields: CategoryField[] = [],
+): string {
+  if (!extra) return "—";
+  const dateField = fields.find((field) => field.type === "date");
+  if (!dateField) return "—";
+  const value = extra[dateField.label];
+  if (value === undefined || value === null || String(value).trim() === "") return "—";
+
+  const dateText = String(value);
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateText) ? `${dateText}T00:00:00` : dateText);
+  if (Number.isNaN(date.getTime())) return dateText;
+  return date.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function getDetailEntries(t: ApiTicket): { label: string; value: string }[] {
+  const entries: { label: string; value: string }[] = [];
+  if (t.category_name) {
+    entries.push({ label: "Category", value: t.category_name });
+  }
+  if (t.description) {
+    entries.push({ label: "Description", value: t.description });
+  }
+  if (t.extra_fields && typeof t.extra_fields === "object") {
+    for (const [k, v] of Object.entries(t.extra_fields)) {
+      if (v !== undefined && v !== null && String(v).trim() !== "") {
+        entries.push({ label: k, value: String(v) });
+      }
+    }
+  }
+  entries.push({
+    label: "Submitted",
+    value: new Date(t.created_at).toLocaleString("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  });
+  return entries;
+}
 
 export default function Approvals() {
-  const [requests, setRequests] = useState(startingRequests);
+  const { user } = useAuth();
+  const [waitingList, setWaitingList] = useState<ApiTicket[]>([]);
+  const [decidedList, setDecidedList] = useState<ApiTicket[]>([]);
+  const [categoryFields, setCategoryFields] = useState<Record<number, CategoryField[]>>({});
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<TabName>("waiting");
-  const [openId, setOpenId] = useState<string | null>(null); // which request the panel shows
+  const [openId, setOpenId] = useState<number | null>(null);
 
   // What the lead fills in inside the panel
   const [choice, setChoice] = useState<Choice | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
 
-  const waitingList = requests.filter((r) => !r.decision);
-  const decidedList = requests.filter((r) => r.decision);
-  const visible = activeTab === "waiting" ? waitingList : decidedList;
-  const current = requests.find((r) => r.id === openId);
+  const loadApprovals = useCallback(async () => {
+    try {
+      setLoading(true);
+      setLoadError(null);
+      const [waitingRes, decidedRes, categories] = await Promise.all([
+        fetchTickets({ status: "Pending approval", limit: 100 }),
+        fetchTickets({ approval_decision: "decided", limit: 100 }),
+        fetchCategories(),
+      ]);
+      setWaitingList(waitingRes.tickets || []);
+      setDecidedList(decidedRes.tickets || []);
+      setCategoryFields(
+        Object.fromEntries(categories.map((category) => [category.category_id, category.extra_fields])),
+      );
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to load approval requests.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  function openRequest(id: string) {
+  useEffect(() => {
+    loadApprovals();
+  }, [loadApprovals]);
+
+  const visible = activeTab === "waiting" ? waitingList : decidedList;
+  const current = [...waitingList, ...decidedList].find((r) => r.ticket_id === openId) || null;
+
+  function openRequest(id: number) {
     setOpenId(id);
     setChoice(null);
     setReason("");
@@ -137,7 +158,7 @@ export default function Approvals() {
     setOpenId(null);
   }
 
-  function submitDecision() {
+  async function submitDecision() {
     if (!choice || !openId) return;
 
     // A reason is a must when rejecting
@@ -146,19 +167,24 @@ export default function Approvals() {
       return;
     }
 
-    setRequests((now) =>
-      now.map((r) =>
-        r.id === openId
-          ? {
-              ...r,
-              decision: choice === "approve" ? "approved" : "rejected",
-              reason: reason.trim(),
-            }
-          : r,
-      ),
-    );
-    closePanel();
+    try {
+      setSubmitting(true);
+      setError("");
+      if (choice === "approve") {
+        await approveTicket(openId, reason.trim() || undefined);
+      } else {
+        await rejectTicket(openId, reason.trim());
+      }
+      closePanel();
+      await loadApprovals();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to submit decision.");
+    } finally {
+      setSubmitting(false);
+    }
   }
+
+  const deptName = user?.department_name || waitingList[0]?.department_name || decidedList[0]?.department_name || "Department";
 
   return (
     <div className="space-y-4 p-6">
@@ -166,9 +192,15 @@ export default function Approvals() {
       <div>
         <h1 className="text-xl font-semibold">Approvals</h1>
         <p className="text-sm text-muted-foreground">
-          IT Support requests that need your sign-off before work starts
+          {deptName} requests that need your sign-off before work starts
         </p>
       </div>
+
+      {loadError && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          {loadError}
+        </div>
+      )}
 
       {/* Tabs */}
       <Tabs
@@ -199,12 +231,18 @@ export default function Approvals() {
               <TableHead>Ref</TableHead>
               <TableHead>Request</TableHead>
               <TableHead>Type</TableHead>
-              <TableHead>Cost</TableHead>
+              <TableHead>Date needed</TableHead>
               <TableHead>{activeTab === "waiting" ? "Waiting" : "Decision"}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {visible.length === 0 && (
+            {loading && visible.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
+                  Loading requests…
+                </TableCell>
+              </TableRow>
+            ) : visible.length === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={5}
@@ -215,54 +253,63 @@ export default function Approvals() {
                     : "You haven't decided on anything yet."}
                 </TableCell>
               </TableRow>
+            ) : (
+              visible.map((r) => {
+                const reqName = r.requester_name || "Unknown";
+                const place = r.requester_department_name || r.requester_email || "Employee";
+                return (
+                  <TableRow
+                    key={r.ticket_id}
+                    className="cursor-pointer hover:bg-slate-50"
+                    data-state={openId === r.ticket_id ? "selected" : undefined}
+                    onClick={() => openRequest(r.ticket_id)}
+                  >
+                    <TableCell className="font-mono text-xs text-muted-foreground">
+                      HD-{r.ticket_id}
+                    </TableCell>
+                    <TableCell>
+                      <p className="text-sm font-medium">{r.title}</p>
+                      <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Avatar className="size-4">
+                          <AvatarFallback    className={cn(
+                              "text-[8px] font-semibold text-white",
+                              avatarColor(user.user_id)
+                            )}>
+                            {initialsOf(reqName)}
+                          </AvatarFallback>
+                        </Avatar>
+                        {reqName} · {place}
+                      </p>
+                    </TableCell>
+                    <TableCell className="text-sm">{r.category_name || "—"}</TableCell>
+                    <TableCell className="text-sm">
+                      {getDateFromExtraFields(r.extra_fields, categoryFields[r.ticket_category_id ?? -1])}
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {activeTab === "waiting" ? (
+                        formatWaiting(r.created_at)
+                      ) : (
+                        <Badge
+                          className={
+                            r.approval_decision === "approved"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-red-100 text-red-700"
+                          }
+                        >
+                          {r.approval_decision === "approved" ? "Approved" : "Rejected"}
+                        </Badge>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })
             )}
-
-            {visible.map((r) => (
-              <TableRow
-                key={r.id}
-                className="cursor-pointer"
-                data-state={openId === r.id ? "selected" : undefined}
-                onClick={() => openRequest(r.id)}
-              >
-                <TableCell className="font-mono text-xs text-muted-foreground">
-                  {r.id}
-                </TableCell>
-                <TableCell>
-                  <p className="text-sm font-medium">{r.title}</p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Avatar className="size-4">
-                      <AvatarFallback className="text-[7px]">
-                        {initialsOf(r.requester)}
-                      </AvatarFallback>
-                    </Avatar>
-                    {r.requester} · {r.place}
-                  </p>
-                </TableCell>
-                <TableCell className="text-sm">{r.type}</TableCell>
-                <TableCell className="text-sm">{r.cost}</TableCell>
-                <TableCell className="text-sm">
-                  {activeTab === "waiting" ? (
-                    r.waiting
-                  ) : (
-                    <Badge
-                      className={
-                        r.decision === "approved"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : "bg-red-100 text-red-700"
-                      }
-                    >
-                      {r.decision === "approved" ? "Approved" : "Rejected"}
-                    </Badge>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
           </TableBody>
         </Table>
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Only requests for IT Support appear here. Approving starts the SLA clock.
+        Only requests for {deptName} appear here. Approving starts the SLA clock.
       </p>
 
       {/* The panel that slides in from the right */}
@@ -278,17 +325,17 @@ export default function Approvals() {
               {/* Top part */}
               <SheetHeader className="border-b p-6">
                 <p className="font-mono text-xs text-muted-foreground">
-                  {current.id}
+                  HD-{current.ticket_id}
                 </p>
                 <SheetTitle className="text-lg">{current.title}</SheetTitle>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   <Avatar className="size-5">
                     <AvatarFallback className="text-[9px]">
-                      {initialsOf(current.requester)}
+                      {initialsOf(current.requester_name || "Unknown")}
                     </AvatarFallback>
                   </Avatar>
-                  {current.requester} · {current.place}
-                  {!current.decision && (
+                  {current.requester_name || "Unknown"} · {current.requester_department_name || current.requester_email || "Employee"}
+                  {!current.approval_decision && (
                     <Badge className="bg-violet-100 text-violet-700">
                       Pending approval
                     </Badge>
@@ -299,16 +346,16 @@ export default function Approvals() {
               {/* Middle part: everything the employee filled in */}
               <div className="flex-1 space-y-5 overflow-y-auto p-6">
                 <div className="space-y-3">
-                  {current.details.map((d) => (
+                  {getDetailEntries(current).map((d) => (
                     <div key={d.label}>
                       <p className="text-xs text-muted-foreground">{d.label}</p>
-                      <p className="text-sm">{d.value}</p>
+                      <p className="text-sm whitespace-pre-wrap">{d.value}</p>
                     </div>
                   ))}
                 </div>
 
                 {/* Not decided yet: show the choice and the reason box */}
-                {!current.decision && (
+                {!current.approval_decision && (
                   <>
                     <div className="space-y-2">
                       <p className="text-sm font-medium">Decision</p>
@@ -333,7 +380,7 @@ export default function Approvals() {
                               Approve
                             </p>
                             <p className="text-xs text-muted-foreground">
-                              Goes to the IT queue as New
+                              Goes to the queue as Open
                             </p>
                           </div>
                         </label>
@@ -360,7 +407,7 @@ export default function Approvals() {
 
                     <div className="space-y-2">
                       <Label htmlFor="reason">
-                        Reason · {current.requester.split(" ")[0]} will see this
+                        Reason · {(current.requester_name || "Employee").split(" ")[0]} will see this
                       </Label>
                       <Textarea
                         id="reason"
@@ -376,8 +423,7 @@ export default function Approvals() {
                         <p className="text-xs text-red-600">{error}</p>
                       ) : (
                         <p className="text-xs text-muted-foreground">
-                          Required when rejecting. Emailed and shown on the
-                          request.
+                          Required when rejecting. Emailed and shown on the request.
                         </p>
                       )}
                     </div>
@@ -385,20 +431,20 @@ export default function Approvals() {
                 )}
 
                 {/* Already decided: show what happened */}
-                {current.decision && (
+                {current.approval_decision && (
                   <div
                     className={`rounded-lg border p-3 text-sm ${
-                      current.decision === "approved"
+                      current.approval_decision === "approved"
                         ? "border-emerald-200 bg-emerald-50"
                         : "border-red-200 bg-red-50"
                     }`}
                   >
                     <p className="font-medium">
-                      You {current.decision} this request.
+                      You {current.approval_decision} this request.
                     </p>
-                    {current.reason && (
+                    {current.approval_reason && (
                       <p className="mt-1 text-muted-foreground">
-                        Reason: {current.reason}
+                        Reason: {current.approval_reason}
                       </p>
                     )}
                   </div>
@@ -408,20 +454,22 @@ export default function Approvals() {
               {/* Bottom buttons */}
               <SheetFooter className="flex-row justify-end gap-2 border-t p-4">
                 <Button variant="outline" size="sm" onClick={closePanel}>
-                  {current.decision ? "Close" : "Cancel"}
+                  {current.approval_decision ? "Close" : "Cancel"}
                 </Button>
-                {!current.decision && (
+                {!current.approval_decision && (
                   <Button
                     size="sm"
                     variant={choice === "reject" ? "destructive" : "default"}
-                    disabled={!choice}
+                    disabled={!choice || submitting}
                     onClick={submitDecision}
                   >
-                    {choice === "reject"
-                      ? "Reject request"
-                      : choice === "approve"
-                        ? "Approve request"
-                        : "Submit decision"}
+                    {submitting
+                      ? "Submitting…"
+                      : choice === "reject"
+                        ? "Reject request"
+                        : choice === "approve"
+                          ? "Approve request"
+                          : "Submit decision"}
                   </Button>
                 )}
               </SheetFooter>
