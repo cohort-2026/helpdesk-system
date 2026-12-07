@@ -77,6 +77,9 @@ export default function UserSheet({
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const selectedDepartment = departments.find(
+    (department) => String(department.department_id) === form.department_id
+  );
 
   // Reset whenever the drawer opens or switches user
   useEffect(() => {
@@ -267,7 +270,11 @@ export default function UserSheet({
                 disabled={saving}
               >
                 <SelectTrigger id="department" className="h-9 w-full text-xs">
-                  <SelectValue placeholder="Select department" />
+                  <SelectValue placeholder="Select department">
+                    {form.department_id === "none"
+                      ? "None / Unassigned"
+                      : selectedDepartment?.department_name || "Unknown department"}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none" className="text-xs">
