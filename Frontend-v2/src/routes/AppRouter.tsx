@@ -30,7 +30,7 @@ import EmployeeTicketDetail from "../pages/employee/EmployeeTicketDetail";
 import ResolvedByMe from "../pages/agent/ResolvedByMe";
 import Sla from "../pages/systemAdmin/Sla";
 import AgentProfile from "../components/AgentHome/AgentProfile";
-import Macros from "@/pages/department/Macros";
+import Macros from "../pages/department/Macros";
 
 const AppRouter = () => {
   return (

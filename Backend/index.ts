@@ -9,6 +9,7 @@ import ticketRoutes from "./src/routes/ticketRoutes";
 import departmentRoutes from "./src/routes/departmentRoutes";
 import commentRoutes from "./src/routes/commentRoutes";
 import categoryRoutes from "./src/routes/categoryRoutes";
+import macroRoutes from "./src/routes/macroRoutes";
 import slaRoutes from "./src/routes/slaRoutes";
 
 dotenv.config();
@@ -30,6 +31,7 @@ app.use("/api/tickets", ticketRoutes);
 app.use("/api/comments", commentRoutes);
 app.use("/api/departments", departmentRoutes);
 app.use("/api/categories", categoryRoutes);
+app.use("/api/macros", macroRoutes);
 app.use("/api/sla-policies", slaRoutes);
 
 const startServer = async () => {

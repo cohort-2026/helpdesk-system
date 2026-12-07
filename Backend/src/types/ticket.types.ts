@@ -41,10 +41,7 @@ export interface Ticket {
   requester_department_name?: string | null;
   assignee_name?: string | null;
   assignee_email?: string | null;
-  first_response_due_at?: Date | null;
-  resolution_due_at?: Date | null;
   first_responded_at?: Date | null;
-  resolved_at?: Date | null;
   approval_decision?: "approved" | "rejected" | null;
   approval_reason?: string | null;
   approved_by?: string | null;
