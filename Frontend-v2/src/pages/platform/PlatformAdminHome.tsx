@@ -125,7 +125,16 @@ export default function PlatformAdminHome({
   const { users } = useUsers();
 
   // LIVE COUNT - counts whatever is in the list right now
-  const liveSystemAdmins = users.filter((u: any) =>
+  // LIVE COUNT - only count active users
+  const isActiveUser = (u: any) =>
+    u.isActive !== false &&
+    u.is_active !== false &&
+    String(u.status || "active").toLowerCase() !== "deactivated" &&
+    String(u.status || "active").toLowerCase() !== "inactive";
+
+  const activeUsers = users.filter(isActiveUser);
+
+  const liveSystemAdmins = activeUsers.filter((u: any) =>
     String(u.role || u.userType || u.type || "")
       .toLowerCase()
       .includes("system"),
@@ -134,7 +143,7 @@ export default function PlatformAdminHome({
   const liveStats = {
     ...stats,
     systemAdmins: liveSystemAdmins,
-    totalUsers: users.length,
+    totalUsers: activeUsers.length,
   };
   return (
     <div className="min-h-screen bg-background text-foreground">

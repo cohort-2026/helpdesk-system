@@ -1,9 +1,7 @@
-import { useState } from "react";
-import { Inbox, LogOut} from "lucide-react";
-import { Button } from "./ui/button";
+import { Inbox, LogOut } from "lucide-react";
 import { Avatar, AvatarFallback } from "./ui/avatar";
 import { cn } from "#lib/utils";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { useAuth } from "#context/AuthContext";
 
 const navItems = [
@@ -11,12 +9,17 @@ const navItems = [
   { label: "New request", href: "/employee/submit-request" },
 ];
 
-export default function EmployeeHeader ({ initials = "LM" }){
-  const [active, setActive] = useState("My requests");
-    const { logout } = useAuth();
-      const navigate = useNavigate();
+export default function EmployeeHeader({ initials = "LM" }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
 
-  
+  // Use the logged-in person's initials. If they are not there yet, use the one passed in.
+  const fromUser =
+    `${user?.name?.[0] ?? ""}${user?.surname?.[0] ?? ""}`.toUpperCase();
+  const shownInitials = fromUser || initials;
+
+  const onProfilePage = location.pathname === "/employee/profile";
 
   return (
     <header className="border-b bg-white">
@@ -33,42 +36,53 @@ export default function EmployeeHeader ({ initials = "LM" }){
 
         {/* Navigation */}
         <nav className="flex items-center gap-1" aria-label="Main">
-          {navItems.map((item) => (
-            <Button
-              key={item.label}
-              variant="ghost"
-              size="sm"
-              aria-current={active === item.label ? "page" : undefined}
-              onClick={() => setActive(item.label)}
-              className={cn(
-                "h-8 px-3 text-xs font-medium text-slate-600 hover:text-slate-900",
-                active === item.label && "bg-slate-100 font-semibold text-slate-900",
-              )}
-            >
-                <Link to={item.href}>
-                  {item.label}
-                </Link>
-            </Button>
-          ))}
+          {navItems.map((item) => {
+            // The address in the browser decides which item is highlighted
+            const isActive = location.pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.label}
+                to={item.href}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "flex h-8 items-center rounded-md px-3 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+                  isActive && "bg-slate-100 font-semibold text-slate-900",
+                )}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
         </nav>
 
         {/* Right side */}
         <div className="ml-auto flex items-center gap-3">
-          <Avatar className="size-8">
-            <AvatarFallback className="bg-emerald-700 text-[11px] font-semibold text-white">
-              {initials}
-            </AvatarFallback>
-          </Avatar>
-               <button
-        type="button"
-        onClick={() => {
-          void logout().then(() => navigate("/", { replace: true }));
-        }}
-        className="mt-2 flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
-      >
-        <LogOut className="size-3.5" />
-        Sign out
-      </button>
+          {/* The round initials now open the profile page */}
+          <Link
+            to="/employee/profile"
+            aria-label="Your profile"
+            className={cn(
+              "rounded-full",
+              onProfilePage && "ring-2 ring-indigo-600 ring-offset-2",
+            )}
+          >
+            <Avatar className="size-8">
+              <AvatarFallback className="bg-emerald-700 text-[11px] font-semibold text-white">
+                {shownInitials}
+              </AvatarFallback>
+            </Avatar>
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => {
+              void logout().then(() => navigate("/", { replace: true }));
+            }}
+            className="flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+          >
+            <LogOut className="size-3.5" />
+            Sign out
+          </button>
         </div>
       </div>
     </header>

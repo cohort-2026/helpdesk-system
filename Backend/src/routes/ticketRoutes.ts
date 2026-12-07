@@ -8,6 +8,7 @@ import {
   assignTicket,
   addComment,
   getComments,
+  getTicketEvents,
   editComment,
   deleteComment,
   submitFeedback,
@@ -57,6 +58,7 @@ router.post("/:id/reject", requireTicketDepartmentAccess, rejectTicket);
 // Comments endpoints
 router.post("/:ticket_id/comments", requireTicketDepartmentAccess, addComment);
 router.get("/:ticket_id/comments", requireTicketDepartmentAccess, getComments);
+router.get("/:ticket_id/events", requireTicketDepartmentAccess, getTicketEvents);
 router.patch("/:ticket_id/comments/:id", requireTicketDepartmentAccess, editComment);
 router.delete("/:ticket_id/comments/:id", requireTicketDepartmentAccess, deleteComment);
 

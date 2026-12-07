@@ -193,11 +193,11 @@ export default function PlatformUsers() {
                           size="sm"
                           onClick={() =>
                             updateUser(admin.id, {
-                              active: admin.status === "Active" ? false : true,
+                              active: admin.status === "active" ? false : true,
                             })
                           }
                         >
-                          {admin.status === "Active"
+                          {admin.status === "active"
                             ? "Deactivate"
                             : "Activate"}
                         </Button>
