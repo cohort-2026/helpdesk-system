@@ -1,5 +1,12 @@
 import { useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, MoreHorizontal, Plus, Search, RefreshCw } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  MoreHorizontal,
+  Plus,
+  Search,
+  RefreshCw,
+} from "lucide-react";
 
 import {
   AlertDialog,
@@ -78,10 +85,13 @@ const AVATAR_COLORS = [
 /* ----------------------------- Helpers ----------------------------- */
 
 export const initialsOf = (u: any) =>
-  `${u?.name?.[0] ?? u?.firstName?.[0] ?? ""}${u?.surname?.[0] ?? ""}`.toUpperCase() || "U";
+  `${u?.name?.[0] ?? u?.firstName?.[0] ?? ""}${u?.surname?.[0] ?? ""}`.toUpperCase() ||
+  "U";
 
 export const fullName = (u: any) =>
-  `${u?.name ?? u?.firstName ?? ""} ${u?.surname ?? ""}`.trim() || u?.email || "User";
+  `${u?.name ?? u?.firstName ?? ""} ${u?.surname ?? ""}`.trim() ||
+  u?.email ||
+  "User";
 
 export const avatarColor = (id: any) => {
   const s = String(id || "");
@@ -94,13 +104,13 @@ export function StatusLabel({ active }: { active: boolean }) {
     <span
       className={cn(
         "inline-flex items-center gap-1.5 text-xs font-medium",
-        active ? "text-emerald-700" : "text-slate-500"
+        active ? "text-emerald-700" : "text-slate-500",
       )}
     >
       <span
         className={cn(
           "size-1.5 rounded-full",
-          active ? "bg-emerald-500" : "bg-slate-400"
+          active ? "bg-emerald-500" : "bg-slate-400",
         )}
       />
       {active ? "Active" : "Inactive"}
@@ -137,7 +147,9 @@ function FilterSelect({
   return (
     <Select value={value} onValueChange={(val) => val && onChange(val)}>
       <SelectTrigger className="h-8 w-auto gap-1.5 bg-white px-2.5 text-xs">
-        <SelectValue placeholder={`${label}: ${options.find((o) => o.value === value)?.label || "All"}`} />
+        <SelectValue
+          placeholder={`${label}: ${options.find((o) => o.value === value)?.label || "All"}`}
+        />
       </SelectTrigger>
       <SelectContent>
         {options.map((o) => (
@@ -161,7 +173,11 @@ export default function Users() {
     allowedRoles,
   } = useUsers();
 
-  const { departments, loading: deptsLoading, fetchAll: fetchDepts } = useDepartments();
+  const {
+    departments,
+    loading: deptsLoading,
+    fetchAll: fetchDepts,
+  } = useDepartments();
 
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState({
@@ -175,7 +191,10 @@ export default function Users() {
     user: null,
   });
   const [toDeactivate, setToDeactivate] = useState<User | null>(null);
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
 
   const showFeedback = (type: "success" | "error", message: string) => {
     setFeedback({ type, message });
@@ -234,7 +253,8 @@ export default function Users() {
       const userDeptId = u.department_id ? String(u.department_id) : "none";
       const matchesDept =
         filters.department === "all" ||
-        (filters.department === "none" && (u.department_id === null || u.department_id === undefined)) ||
+        (filters.department === "none" &&
+          (u.department_id === null || u.department_id === undefined)) ||
         filters.department === userDeptId;
 
       const isUserActive = u.active !== false;
@@ -258,7 +278,8 @@ export default function Users() {
   const rows = filtered.slice(start, start + PAGE_SIZE);
 
   const handleSave = async (form: UserFormData, userToEdit: User | null) => {
-    const deptId = form.department_id !== "none" ? Number(form.department_id) : null;
+    const deptId =
+      form.department_id !== "none" ? Number(form.department_id) : null;
 
     if (userToEdit) {
       const res = await updateUser(userToEdit.user_id, {
@@ -266,7 +287,10 @@ export default function Users() {
         department_id: deptId,
       });
       if (res) {
-        showFeedback("success", `Updated ${fullName(userToEdit)} successfully.`);
+        showFeedback(
+          "success",
+          `Updated ${fullName(userToEdit)} successfully.`,
+        );
       }
     } else {
       const res = await createUser({
@@ -277,7 +301,10 @@ export default function Users() {
         department_id: deptId,
       });
       if (res) {
-        showFeedback("success", `User ${form.firstName} ${form.surname} created.`);
+        showFeedback(
+          "success",
+          `User ${form.firstName} ${form.surname} created.`,
+        );
       }
     }
     setSheet({ open: false, user: null });
@@ -286,16 +313,17 @@ export default function Users() {
   const deactivate = async (userToDeact: User) => {
     try {
       await toggleUserStatus(userToDeact.user_id, true);
+      await fetchUsers();
       showFeedback("success", `${fullName(userToDeact)} has been deactivated.`);
       setToDeactivate(null);
     } catch (err: any) {
       showFeedback("error", err.message || "Failed to deactivate user.");
     }
   };
-
   const reactivate = async (userToReact: User) => {
     try {
       await toggleUserStatus(userToReact.user_id, false);
+      await fetchUsers();
       showFeedback("success", `${fullName(userToReact)} has been reactivated.`);
     } catch (err: any) {
       showFeedback("error", err.message || "Failed to reactivate user.");
@@ -308,7 +336,9 @@ export default function Users() {
     <div className="min-w-0 flex-1 bg-slate-50/50 min-h-screen">
       <header className="flex items-start justify-between border-b bg-white px-6 py-4">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-slate-900">Users</h1>
+          <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+            Users
+          </h1>
           <p className="mt-0.5 text-xs text-slate-500">
             {users.length} registered users in organisation
           </p>
@@ -392,7 +422,10 @@ export default function Users() {
             <TableHeader className="bg-slate-50">
               <TableRow>
                 {["Name", "Role", "Department", "Status"].map((h) => (
-                  <TableHead key={h} className="h-8 px-4 text-[10px] font-medium text-slate-500">
+                  <TableHead
+                    key={h}
+                    className="h-8 px-4 text-[10px] font-medium text-slate-500"
+                  >
                     {h}
                   </TableHead>
                 ))}
@@ -404,40 +437,67 @@ export default function Users() {
             <TableBody>
               {loading && users.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-24 text-center text-xs text-slate-500">
+                  <TableCell
+                    colSpan={5}
+                    className="h-24 text-center text-xs text-slate-500"
+                  >
                     Loading users...
                   </TableCell>
                 </TableRow>
               ) : rows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="h-24 text-center text-xs text-slate-500">
+                  <TableCell
+                    colSpan={5}
+                    className="h-24 text-center text-xs text-slate-500"
+                  >
                     No users match these filters.
                   </TableCell>
                 </TableRow>
               ) : (
                 rows.map((u) => {
-                  const inactive = u.active === false;
-                  const deptName = u.department_id ? departmentMap.get(u.department_id) || `Dept #${u.department_id}` : "\u2014";
+                  const inactive =
+                    u.active === false ||
+                    (u as any).is_active === false ||
+                    (u as any).status === "inactive";
+                  const deptName = u.department_id
+                    ? departmentMap.get(u.department_id) ||
+                      `Dept #${u.department_id}`
+                    : "\u2014";
 
                   return (
-                    <TableRow key={u.user_id} className={cn(inactive && "bg-slate-50/60")}>
+                    <TableRow
+                      key={u.user_id}
+                      className={cn(inactive && "bg-slate-50/60")}
+                    >
                       <TableCell className="px-4 py-2.5">
                         <div className="flex items-center gap-2.5">
                           <Avatar className="size-8">
                             <AvatarFallback
                               className={cn(
                                 "text-[10px] font-semibold text-white",
-                                inactive ? "bg-slate-400" : avatarColor(u.user_id)
+                                inactive
+                                  ? "bg-slate-400"
+                                  : avatarColor(u.user_id),
                               )}
                             >
                               {initialsOf(u)}
                             </AvatarFallback>
                           </Avatar>
                           <div className="leading-tight">
-                            <p className={cn("text-xs font-semibold", inactive && "text-slate-400")}>
+                            <p
+                              className={cn(
+                                "text-xs font-semibold",
+                                inactive && "text-slate-400",
+                              )}
+                            >
                               {fullName(u)}
                             </p>
-                            <p className={cn("text-[11px] text-slate-500", inactive && "text-slate-400")}>
+                            <p
+                              className={cn(
+                                "text-[11px] text-slate-500",
+                                inactive && "text-slate-400",
+                              )}
+                            >
                               {u.email}
                             </p>
                           </div>
@@ -475,7 +535,10 @@ export default function Users() {
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             {inactive ? (
-                              <DropdownMenuItem className="text-xs" onSelect={() => reactivate(u)}>
+                              <DropdownMenuItem
+                                className="text-xs"
+                                onSelect={() => reactivate(u)}
+                              >
                                 Reactivate
                               </DropdownMenuItem>
                             ) : (
@@ -544,15 +607,18 @@ export default function Users() {
         onReactivate={reactivate}
       />
 
-      <AlertDialog open={!!toDeactivate} onOpenChange={(o) => !o && setToDeactivate(null)}>
+      <AlertDialog
+        open={!!toDeactivate}
+        onOpenChange={(o) => !o && setToDeactivate(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
               Deactivate {toDeactivate && fullName(toDeactivate)}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              They will not be able to sign in. Their tickets and history are retained,
-              and you can reactivate them at any time.
+              They will not be able to sign in. Their tickets and history are
+              retained, and you can reactivate them at any time.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
