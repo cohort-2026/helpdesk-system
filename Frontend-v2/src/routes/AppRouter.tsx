@@ -27,6 +27,10 @@ import SubmitRequest from "../pages/employee/submit-request/SubmitRequest";
 import MyRequests from "../pages/employee/my-requests/MyRequests";
 import Categories from "../pages/systemAdmin/Categories";
 import EmployeeTicketDetail from "../pages/employee/EmployeeTicketDetail";
+import ResolvedByMe from "../pages/agent/ResolvedByMe";
+import Sla from "../pages/systemAdmin/Sla";
+import AgentProfile from "../components/AgentHome/AgentProfile";
+import Macros from "../pages/department/Macros";
 
 const AppRouter = () => {
   return (
@@ -55,11 +59,13 @@ const AppRouter = () => {
             <Route path="open" element={<TicketInbox />} />
             <Route path="ticket-queue" element={<Unassigned />} />
             <Route path="assigned-tickets" />
-            <Route path="resolved-tickets" />
+            <Route path="resolved-by-me" element={<ResolvedByMe />} />
             <Route path="tickets/:id" element={<TicketInbox />} />
-            <Route path="profile" element={<UserProfile />} />
+            <Route path="profile" element={<AgentProfile />} />
+            <Route path = "agent-profile" element={<UserProfile />} />
           </Route>
         </Route>
+
 
         {/* Protected Department Lead Routes */}
         <Route element={<ProtectedRoute allowedRoles={["Department Lead"]} />}>
@@ -69,8 +75,9 @@ const AppRouter = () => {
             <Route path="approvals" element={<Approvals />} />
             <Route path="team" element={<Team />} />
             <Route path="reports" element={<DepartmentReports />} />
-            <Route path="tickets/:id" element={<TicketDetails />} />
+            <Route path="tickets/:id" element={<TicketInbox />} />
             <Route path="profile" element={<UserProfile />} />
+            <Route path="macros" element={<Macros />} />
           </Route>
         </Route>
 
@@ -82,6 +89,7 @@ const AppRouter = () => {
             <Route path="departments" element={<Departments />} />
             <Route path="categories" element={<Categories />} />
             <Route path="reports" element={<SystemAdminReports />} />
+            <Route path="sla-policies" element={<Sla />} />
             <Route path="profile" element={<UserProfile />} />
           </Route>
         </Route>

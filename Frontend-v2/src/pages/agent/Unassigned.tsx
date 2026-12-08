@@ -4,6 +4,7 @@ import { CheckCircle2, ChevronDown, Filter, RefreshCw, Search, Zap } from "lucid
 import { AgentSidebar } from "#components/AgentHome/agentsidebar"
 import { PriorityBadge, type Priority } from "#components/AgentHome/prioritybadge"
 import { SlaChip, type SlaState } from "#components/AgentHome/sla-chip"
+import { compareResolutionSla, getResolutionSla, useSlaNow } from "@/lib/sla"
 import { Avatar, AvatarFallback } from "#components/ui/avatar"
 import { Badge } from "#components/ui/badge"
 import { Button } from "#components/ui/button"
@@ -29,6 +30,7 @@ import type { Ticket as ApiTicket } from "#types/ticket.types"
 /** Map API TicketPriority → PriorityBadge Priority */
 function toPriority(p: string): Priority {
   switch (p) {
+    case "Urgent": return "urgent"
     case "High":   return "high"
     case "Medium": return "medium"
     case "Low":    return "low"
@@ -36,13 +38,8 @@ function toPriority(p: string): Priority {
   }
 }
 
-/** Derive SlaState + text from ticket age */
-function toSla(ticket: ApiTicket): { state: SlaState; text: string } {
-  const ageMs = Date.now() - new Date(ticket.created_at).getTime()
-  const ageH  = ageMs / 3_600_000
-  if (ageH > 24)  return { state: "breached", text: `Breached ${Math.floor(ageH - 24)}h` }
-  if (ageH > 20)  return { state: "soon",     text: `Due in ${Math.round((24 - ageH) * 60)}m` }
-  return { state: "due", text: `Due in ${Math.round((24 - ageH) * 60)}m` }
+function toSla(ticket: ApiTicket, now: number): { state: SlaState; text: string } {
+  return getResolutionSla(ticket, now)
 }
 
 /** Relative age string */
@@ -135,19 +132,34 @@ function ErrorMessage({ onRetry }: { onRetry?: () => void }) {
   )
 }
 
-function FilterChip({ label, active = false }: { label: string; active?: boolean }) {
+function FilterChip({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
   return (
-    <button
-      type="button"
-      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-[11px] ${
-        active
-          ? "border-indigo-300 bg-indigo-50 text-indigo-700"
-          : "bg-white text-slate-700 hover:bg-slate-50"
-      }`}
-    >
-      {label}
+    <label className="relative inline-flex h-7 items-center gap-1 rounded-md border bg-white px-2.5 text-[11px] text-slate-700 hover:bg-slate-50">
+      <span>{label}:</span>
+      <select
+        aria-label={`${label} filter`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="max-w-36 cursor-pointer appearance-none bg-transparent pr-3 outline-none"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
       <ChevronDown className="size-3" />
-    </button>
+    </label>
   )
 }
 
@@ -158,11 +170,15 @@ function FilterChip({ label, active = false }: { label: string; active?: boolean
 export default function Unassigned() {
   const navigate = useNavigate()
   const { user } = useAuth()
+  const slaNow = useSlaNow()
 
   const departmentId = user?.department_id ?? undefined
 
   const [search,   setSearch]   = useState("")
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [priorityFilter, setPriorityFilter] = useState("Any")
+  const [categoryFilter, setCategoryFilter] = useState("Any")
+  const [slaFilter, setSlaFilter] = useState("Any")
 
   /* Fetch open dept tickets */
   const { tickets: allDeptTickets, loading, error, claimTicket, refetch } = useTickets({
@@ -175,12 +191,37 @@ export default function Unassigned() {
   })
 
   /* Only truly unassigned ones */
-  const unassigned = allDeptTickets.filter((t) => !t.assignee_id)
+  const unassigned = allDeptTickets
+    .filter((t) => !t.assignee_id)
+    .sort((a, b) => compareResolutionSla(a, b, slaNow))
 
   /* Client-side search */
-  const shown = unassigned.filter((t) =>
-    `HD-${t.ticket_id} ${t.title}`.toLowerCase().includes(search.trim().toLowerCase()),
-  )
+  const categories = Array.from(
+    new Set(
+      unassigned
+        .map((ticket) => ticket.category_name ?? ticket.request_type_name ?? "—")
+        .filter((category) => category !== "—"),
+    ),
+  ).sort((a, b) => a.localeCompare(b))
+
+  const shown = unassigned.filter((ticket) => {
+    const matchesSearch = `HD-${ticket.ticket_id} ${ticket.title}`
+      .toLowerCase()
+      .includes(search.trim().toLowerCase())
+    const matchesPriority =
+      priorityFilter === "Any" || ticket.ticket_priority === priorityFilter
+    const category = ticket.category_name ?? ticket.request_type_name ?? "—"
+    const matchesCategory = categoryFilter === "Any" || category === categoryFilter
+    const slaState = toSla(ticket, slaNow).state
+    const matchesSla =
+      slaFilter === "Any" ||
+      (slaFilter === "Breached" && slaState === "breached") ||
+      (slaFilter === "Due soon" && slaState === "soon") ||
+      (slaFilter === "On track" && (slaState === "due" || slaState === "met")) ||
+      (slaFilter === "Met" && slaState === "met")
+
+    return matchesSearch && matchesPriority && matchesCategory && matchesSla
+  })
 
   /* Claim a single ticket */
   const [claimingId, setClaimingId] = useState<number | null>(null)
@@ -191,6 +232,7 @@ export default function Unassigned() {
       setSelected((old) => { const c = new Set(old); c.delete(ticketId); return c })
       try {
         await claimTicket(ticketId)
+        navigate(`/agent/tickets/${ticketId}`)
       } catch (err: unknown) {
         const e = err as Error & { statusCode?: number }
         // If 409 (race condition) just refresh; ticket already gone
@@ -199,7 +241,7 @@ export default function Unassigned() {
         setClaimingId(null)
       }
     },
-    [claimTicket, refetch],
+    [claimTicket, navigate, refetch],
   )
 
   /* "Claim next" — takes the first (most at-risk) ticket */
@@ -239,7 +281,7 @@ export default function Unassigned() {
             <p className="text-xs text-slate-500">
               {loading
                 ? "Loading…"
-                : `${unassigned.length} ticket${unassigned.length !== 1 ? "s" : ""} · sorted by age, most at risk first`}
+                : `${unassigned.length} ticket${unassigned.length !== 1 ? "s" : ""} · sorted by SLA due time, most at risk first`}
             </p>
           </div>
           <Button
@@ -253,7 +295,7 @@ export default function Unassigned() {
           </Button>
           <Button
             onClick={claimNext}
-            disabled={loading || shown.length === 0}
+            disabled={loading || claimingId !== null || shown.length === 0}
             className="h-7 gap-1.5 rounded-md bg-indigo-600 px-3 text-xs text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             <Zap className="size-3" />
@@ -264,9 +306,39 @@ export default function Unassigned() {
         {/* ---------- Filter row ---------- */}
         <div className="flex flex-wrap items-center gap-2 border-b px-6 py-2.5">
           <Filter className="size-3.5 text-slate-400" />
-          <FilterChip label="Priority: Any" />
-          <FilterChip label="Category: Any" />
-          <FilterChip label="SLA: Breached or due soon" active />
+          <FilterChip
+            label="Priority"
+            value={priorityFilter}
+            options={[
+              { value: "Any", label: "Any" },
+              { value: "Urgent", label: "Urgent" },
+              { value: "High", label: "High" },
+              { value: "Medium", label: "Normal" },
+              { value: "Low", label: "Low" },
+            ]}
+            onChange={setPriorityFilter}
+          />
+          <FilterChip
+            label="Category"
+            value={categoryFilter}
+            options={[
+              { value: "Any", label: "Any" },
+              ...categories.map((category) => ({ value: category, label: category })),
+            ]}
+            onChange={setCategoryFilter}
+          />
+          <FilterChip
+            label="SLA"
+            value={slaFilter}
+            options={[
+              { value: "Any", label: "Any" },
+              { value: "Breached", label: "Breached" },
+              { value: "Due soon", label: "Due soon" },
+              { value: "On track", label: "On track" },
+              { value: "Met", label: "Met" },
+            ]}
+            onChange={setSlaFilter}
+          />
 
           <div className="relative ml-auto w-56">
             <Search className="absolute left-2.5 top-2 size-3.5 text-slate-400" />
@@ -323,14 +395,12 @@ export default function Unassigned() {
 
                 <TableBody>
                   {shown.map((t: ApiTicket) => {
-                    const sla  = toSla(t)
+                    const sla  = toSla(t, slaNow)
                     const pri  = toPriority(t.ticket_priority)
                     const isClaiming = claimingId === t.ticket_id
                     return (
                       <TableRow
                         key={t.ticket_id}
-                        onClick={() => navigate(`/agent/tickets/${t.ticket_id}`)}
-                        className="cursor-pointer"
                       >
                         <TableCell
                           className="py-3 pl-4"
@@ -407,7 +477,7 @@ export default function Unassigned() {
                   {shown.length === 0 && unassigned.length > 0 && (
                     <TableRow className="hover:bg-transparent">
                       <TableCell colSpan={8} className="py-8 text-center text-xs text-slate-500">
-                        No tickets match your search.
+                        No tickets match these filters.
                       </TableCell>
                     </TableRow>
                   )}

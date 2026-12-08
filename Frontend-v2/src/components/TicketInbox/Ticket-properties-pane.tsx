@@ -1,9 +1,10 @@
-import { Check, ChevronDown } from "lucide-react"
+import { ChevronDown, Star } from "lucide-react"
 import { Avatar, AvatarFallback } from "#components/ui/avatar"
 import { Badge } from "#components/ui/badge"
 import { PriorityBadge, type Priority } from "#components/AgentHome/prioritybadge"
 import { SlaChip } from "#components/AgentHome/sla-chip"
-import { PRIORITY_LABEL, slaOf, type Status, type Ticket } from "./ticket-data"
+import { getSlaClock, useSlaNow } from "@/lib/sla"
+import { PRIORITY_LABEL, type Status, type Ticket } from "./ticket-data"
 
 const STATUS_STYLE: Record<Status, { badge: string; dot: string }> = {
   Open: { badge: "border-blue-200 bg-blue-50 text-blue-700", dot: "bg-blue-500" },
@@ -48,7 +49,22 @@ export function TicketPropertiesPane({
   onChangeStatus?: (status: Status) => void
 }) {
   const status = STATUS_STYLE[ticket.status] || STATUS_STYLE.Open
-  const sla = slaOf(ticket)
+  const now = useSlaNow()
+  const firstResponseSla = getSlaClock(
+    ticket.firstResponseDueAt,
+    ticket.firstResponseAt,
+    ticket.firstResponseTargetMinutes,
+    ticket.dueSoonPercent ?? 25,
+    now,
+  )
+  const resolutionSla = getSlaClock(
+    ticket.resolutionDueAt,
+    ticket.resolvedAt,
+    ticket.resolutionTargetMinutes,
+    ticket.dueSoonPercent ?? 25,
+    now,
+  )
+  const rating = ticket.feedback?.rating
 
   return (
     <aside className="flex w-64 shrink-0 flex-col overflow-y-auto border-l bg-white p-4">
@@ -102,23 +118,23 @@ export function TicketPropertiesPane({
         <Row label="Assignee">
           <span className="inline-flex items-center gap-1.5">
             <Avatar className="size-4">
-              <AvatarFallback className="bg-indigo-600 text-[7px] text-white">TN</AvatarFallback>
+              <AvatarFallback className="bg-indigo-600 text-[7px] text-white">
+                {ticket.assigneeInitials || "—"}
+              </AvatarFallback>
             </Avatar>
-            Thabo Nkosi (you)
+            {ticket.assigneeName || "Unassigned"}
           </span>
         </Row>
-        <Row label="Department">IT Support</Row>
+        <Row label="Department">{ticket.department || "—"}</Row>
         <Row label="Category">{ticket.category}</Row>
       </Section>
 
       <Section title="SLA">
         <Row label="First response">
-          <Badge variant="outline" className="h-5 gap-1 rounded-[4px] border-emerald-300 bg-emerald-50 px-1.5 py-0 text-[10px] text-emerald-700">
-            <Check className="size-3" /> Met 48m
-          </Badge>
+          <SlaChip state={firstResponseSla.state}>{firstResponseSla.text}</SlaChip>
         </Row>
         <Row label="Resolution">
-          <SlaChip state={sla.state}>{sla.text}</SlaChip>
+          <SlaChip state={resolutionSla.state}>{resolutionSla.text}</SlaChip>
         </Row>
       </Section>
 
@@ -137,17 +153,6 @@ export function TicketPropertiesPane({
         <p className="mt-1.5 text-[11px] font-medium text-indigo-600">3 other requests</p>
       </Section>
 
-      <Section title="TAGS">
-        <div className="flex flex-wrap gap-1 pt-1">
-          {ticket.tags.map((tag) => (
-            <span key={tag} className="rounded border bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-700">
-              {tag}
-            </span>
-          ))}
-          <span className="rounded border border-dashed px-1.5 py-0.5 text-[10px] text-slate-400">+ Add</span>
-        </div>
-      </Section>
-
       {ticket.related && (
         <Section title="RELATED">
           <div className="mt-1 flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px]">
@@ -157,6 +162,31 @@ export function TicketPropertiesPane({
           </div>
         </Section>
       )}
+
+      {ticket.status === "Resolved" ? (
+        <Section title="EMPLOYEE SATISFACTION">
+          <div className="pt-1">
+            {rating ? (
+              <div className="flex items-center gap-1" role="img" aria-label={`Rated ${rating} out of 5`}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <Star
+                    key={star}
+                    className={`size-3.5 ${star <= rating ? "fill-amber-400 text-amber-400" : "text-slate-300"}`}
+                  />
+                ))}
+                <span className="ml-1 text-[11px] text-slate-500">
+                  {rating}/5
+                </span>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400">Not rated</p>
+            )}
+            <p className="mt-2 whitespace-pre-wrap break-words text-[11px] text-slate-600">
+              {ticket.feedback?.comment?.trim() || "No feedback message"}
+            </p>
+          </div>
+        </Section>
+      ) : null}
 
       <p className="text-[10px] text-slate-400">Created {ticket.created}</p>
     </aside>

@@ -1,11 +1,13 @@
 import { useCallback, useMemo, useState } from "react"
 import { useNavigate, Link } from "react-router"
+import { Zap } from "lucide-react"
 import { Button } from "#components/ui/button"
 import { Card, CardContent } from "#components/ui/card"
 import { Table, TableBody, TableCell, TableRow } from "#components/ui/table"
 import { AgentSidebar } from "#components/AgentHome/agentsidebar"
 import { PriorityBadge, type Priority } from "#components/AgentHome/prioritybadge"
 import { SlaChip, type SlaState } from "#components/AgentHome/sla-chip"
+import { compareResolutionSla, getResolutionSla, useSlaNow } from "@/lib/sla"
 import { useAuth } from "#context/AuthContext"
 import { useTickets } from "#hooks/useTickets"
 import type { Ticket as ApiTicket } from "#types/ticket.types"
@@ -17,6 +19,7 @@ import type { Ticket as ApiTicket } from "#types/ticket.types"
 /** Map the API's TicketPriority → the PriorityBadge Priority type */
 function toPriority(p: string): Priority {
   switch (p) {
+    case "Urgent": return "urgent"
     case "High":   return "high"
     case "Medium": return "medium"
     case "Low":    return "low"
@@ -24,19 +27,8 @@ function toPriority(p: string): Priority {
   }
 }
 
-/** Derive a simple SlaState from a ticket's status and created_at age */
-function toSlaState(ticket: ApiTicket): { state: SlaState; text: string } {
-  if (
-    ticket.ticket_status === "Pending approval" ||
-    ticket.ticket_status === "In progress"
-  ) {
-    return { state: "waiting", text: "Waiting" }
-  }
-  const ageMs = Date.now() - new Date(ticket.created_at).getTime()
-  const ageH  = ageMs / 3_600_000
-  if (ageH > 24) return { state: "breached", text: `Breached ${Math.floor(ageH)}h` }
-  if (ageH > 20) return { state: "soon",     text: `Due in ${Math.round((24 - ageH) * 60)}m` }
-  return { state: "due", text: `${Math.floor(ageH)}h old` }
+function toSlaState(ticket: ApiTicket, now: number): { state: SlaState; text: string } {
+  return getResolutionSla(ticket, now)
 }
 
 /** Build the subtitle line shown under the ticket title */
@@ -47,29 +39,21 @@ function ticketInfo(ticket: ApiTicket): string {
   return parts.join(" · ") || "—"
 }
 
-/** Format a relative age string from a date string */
-function ageText(dateStr: string): string {
-  const diffMs   = Date.now() - new Date(dateStr).getTime()
-  const diffMins = Math.floor(diffMs / 60_000)
-  if (diffMins < 60)  return `${diffMins}m`
-  const diffH = Math.floor(diffMins / 60)
-  if (diffH < 24)     return `${diffH}h`
-  return `${Math.floor(diffH / 24)}d`
-}
-
 /* ------------------------------------------------------------------
    THE PAGE
 ------------------------------------------------------------------ */
 
 export default function AgentHome() {
   const { user } = useAuth()
+  const slaNow = useSlaNow()
   const [claimingId, setClaimingId] = useState<number | null>(null)
+  const [claimError, setClaimError] = useState<string | null>(null)
   const navigate = useNavigate()
 
   const userId       = user?.id || user?.user_id || ""
   const departmentId = user?.department_id ?? undefined
   const firstName    = user?.name?.split(" ")[0] ?? "Agent"
-  const department   = "IT Support" // could be extended from user context later
+  const department   = user?.department_name || "No department assigned"
 
   /* ---- Fetch my assigned active tickets ---- */
   const {
@@ -98,13 +82,15 @@ export default function AgentHome() {
 
   /* ---- Derived ticket lists ---- */
   const activeMyTickets = useMemo(
-    () => myTickets.filter(
-      (t) =>
-        t.ticket_status !== "Resolved" &&
-        t.ticket_status !== "Closed" &&
-        t.ticket_status !== "Cancelled",
-    ),
-    [myTickets],
+    () => myTickets
+      .filter(
+        (t) =>
+          t.ticket_status !== "Resolved" &&
+          t.ticket_status !== "Closed" &&
+          t.ticket_status !== "Cancelled",
+      )
+      .sort((a, b) => compareResolutionSla(a, b, slaNow)),
+    [myTickets, slaNow],
   )
 
   const resolvedByMe = useMemo(
@@ -115,8 +101,10 @@ export default function AgentHome() {
   )
 
   const unassigned = useMemo(
-    () => deptTickets.filter((t) => !t.assignee_id),
-    [deptTickets],
+    () => deptTickets
+      .filter((t) => !t.assignee_id)
+      .sort((a, b) => compareResolutionSla(a, b, slaNow)),
+    [deptTickets, slaNow],
   )
 
   /* ---- KPI numbers derived from real data ---- */
@@ -127,22 +115,20 @@ export default function AgentHome() {
 
   const breachedTickets = useMemo(
     () =>
-      activeMyTickets.filter((t) => {
-        const ageH = (Date.now() - new Date(t.created_at).getTime()) / 3_600_000
-        return ageH > 24
-      }),
-    [activeMyTickets],
+      activeMyTickets.filter((t) => getResolutionSla(t, slaNow).state === "breached"),
+    [activeMyTickets, slaNow],
   )
 
   const dueTodayTickets = useMemo(() => {
-    const endOfDay = new Date()
-    endOfDay.setHours(23, 59, 59, 999)
-    // Simple heuristic: tickets older than 20h and not yet breached
     return activeMyTickets.filter((t) => {
-      const ageH = (Date.now() - new Date(t.created_at).getTime()) / 3_600_000
-      return ageH >= 20 && ageH <= 24
+      if (!t.resolution_due_at || getResolutionSla(t, slaNow).state === "met") return false
+      const due = new Date(t.resolution_due_at)
+      const now = new Date(slaNow)
+      return due.getFullYear() === now.getFullYear() &&
+        due.getMonth() === now.getMonth() &&
+        due.getDate() === now.getDate()
     })
-  }, [activeMyTickets])
+  }, [activeMyTickets, slaNow])
 
   const kpiBoxes = useMemo(
     () => [
@@ -181,18 +167,30 @@ export default function AgentHome() {
   const handleClaim = useCallback(
     async (ticketId: number) => {
       setClaimingId(ticketId)
+      setClaimError(null)
       try {
         await claimTicket(ticketId)
         refetchMy()
+        navigate(`/agent/tickets/${ticketId}`)
       } catch (err: unknown) {
         const error = err as Error & { statusCode?: number }
-        if (error.statusCode === 409) refetchDept()
+        if (error.statusCode === 409) {
+          await refetchDept()
+          setClaimError("Another agent claimed that ticket. The queue has been refreshed.")
+        } else {
+          setClaimError(error.message || "Failed to claim the next ticket.")
+        }
       } finally {
         setClaimingId(null)
       }
     },
-    [claimTicket, refetchMy, refetchDept],
+    [claimTicket, navigate, refetchMy, refetchDept],
   )
+
+  const claimNext = () => {
+    const nextTicket = unassigned[0]
+    if (nextTicket) void handleClaim(nextTicket.ticket_id)
+  }
 
   /* ---- Greeting & date ---- */
   const now     = new Date()
@@ -226,10 +224,20 @@ export default function AgentHome() {
             <p className="text-xs text-slate-500">
               {dateText} · {department}
             </p>
+            {claimError && (
+              <p role="alert" className="mt-1 text-[11px] text-red-600">
+                {claimError}
+              </p>
+            )}
           </div>
-          <kbd className="rounded border bg-white px-1.5 text-[10px] text-slate-500">
-            C
-          </kbd>
+          <Button
+            onClick={claimNext}
+            disabled={deptLoading || claimingId !== null || unassigned.length === 0}
+            className="h-7 gap-1.5 rounded-md bg-indigo-600 px-3 text-xs text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            <Zap className="size-3" />
+            Claim next
+          </Button>
         </header>
 
         <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
@@ -279,7 +287,7 @@ export default function AgentHome() {
                   <Table>
                     <TableBody>
                       {activeMyTickets.map((t: ApiTicket) => {
-                        const sla = toSlaState(t)
+                        const sla = toSlaState(t, slaNow)
                         return (
                           <TableRow
                             key={t.ticket_id}
@@ -334,12 +342,11 @@ export default function AgentHome() {
                     </p>
                   ) : (
                     unassigned.slice(0, 5).map((t: ApiTicket) => {
-                      const sla = toSlaState(t)
+                      const sla = toSlaState(t, slaNow)
                       return (
                         <div
                           key={t.ticket_id}
-                          onClick={() => navigate(`/agent/tickets/${t.ticket_id}`)}
-                          className="cursor-pointer px-4 py-2.5 hover:bg-slate-50"
+                          className="px-4 py-2.5 hover:bg-slate-50"
                         >
                           <div className="flex items-center gap-2">
                             <span className="font-mono text-[11px] text-slate-400">

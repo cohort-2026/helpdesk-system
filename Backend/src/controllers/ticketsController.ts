@@ -11,6 +11,20 @@ import {
   TicketFilters
 } from "../types/ticket.types";
 
+const parsePositiveInteger = (value: unknown): number | null => {
+  if (typeof value !== "string" && typeof value !== "number") {
+    return null;
+  }
+
+  const normalized = String(value).trim();
+  if (!/^\d+$/.test(normalized)) {
+    return null;
+  }
+
+  const parsed = Number(normalized);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
 // Helper for normalizing status strings case-insensitively
 const normalizeStatus = (val?: string): TicketStatus | null => {
   if (!val) return null;
@@ -43,7 +57,6 @@ export const createTicket = async (req: Request, res: Response) => {
   const {
     title,
     description,
-    priority,
     status,
     department_id,
     ticket_department_id,
@@ -71,16 +84,8 @@ export const createTicket = async (req: Request, res: Response) => {
     errors.push("Description must be a string.");
   }
 
-  // Priority validation - employees are not allowed to set priority (set by agent)
-  let validatedPriority: TicketPriority = "Low";
-  if (user.role !== "Employee" && priority !== undefined && priority !== null) {
-    const norm = normalizePriority(String(priority));
-    if (!norm) {
-      errors.push(`Priority must be one of: ${VALID_PRIORITIES.join(", ")}.`);
-    } else {
-      validatedPriority = norm;
-    }
-  }
+  // Priority is derived from the selected category for newly created tickets.
+  let validatedPriority: TicketPriority = "Medium";
 
   // Status validation (default 'Open')
   let validatedStatus: TicketStatus = "Open";
@@ -166,13 +171,12 @@ export const createTicket = async (req: Request, res: Response) => {
         return res.status(400).json({ message: "Category not found with the provided ID." });
       }
 
-      if (priority === undefined || priority === null) {
-        const categoryPriority = String(category.default_priority || "normal").toLowerCase();
-        validatedPriority =
-          categoryPriority === "low" ? "Low"
-          : categoryPriority === "high" || categoryPriority === "urgent" ? "High"
-          : "Medium";
-      }
+      const categoryPriority = String(category.default_priority || "normal").toLowerCase();
+      validatedPriority =
+        categoryPriority === "low" ? "Low"
+        : categoryPriority === "urgent" ? "Urgent"
+        : categoryPriority === "high" ? "High"
+        : "Medium";
 
       if ((status === undefined || status === null) && category.needs_approval) {
         validatedStatus = "Pending approval";
@@ -235,6 +239,7 @@ export const fetchTickets = async (req: Request, res: Response) => {
   const deptParam = (req.query.department_id || req.query.department) as string;
   const creatorParam = (req.query.creator_id || req.query.requester_id || req.query.creator) as string;
   const assigneeParam = (req.query.assignee_id || req.query.assignee) as string;
+  const approvalDecisionParam = req.query.approval_decision as string;
   const searchParam = req.query.search as string;
   const includeDeletedParam = req.query.include_deleted === "true";
 
@@ -275,6 +280,17 @@ export const fetchTickets = async (req: Request, res: Response) => {
   const canSeeDeleted = ["System Admin", "Platform Admin"].includes(user.role);
   const include_deleted = canSeeDeleted && includeDeletedParam;
 
+  if (["Agent", "Department Lead"].includes(user.role)) {
+    const userDepartmentId = parsePositiveInteger(user.department_id);
+    if (userDepartmentId === null) {
+      return res.status(403).json({ message: "Your account is not assigned to a department." });
+    }
+    if (parsedDeptId !== null && parsedDeptId !== userDepartmentId) {
+      return res.status(403).json({ message: "You can only view tickets in your own department." });
+    }
+    parsedDeptId = userDepartmentId;
+  }
+
   const filters: TicketFilters = {
     page,
     limit,
@@ -283,6 +299,7 @@ export const fetchTickets = async (req: Request, res: Response) => {
     department_id: parsedDeptId,
     creator_id: creatorParam?.trim() || null,
     assignee_id: assigneeParam?.trim() || null,
+    approval_decision: approvalDecisionParam?.trim() || null,
     search: searchParam?.trim() || null,
     include_deleted
   };
@@ -303,6 +320,65 @@ export const fetchTickets = async (req: Request, res: Response) => {
   }
 };
 
+// PATCH /api/tickets/:id/reroute
+export const rerouteTicket = async (req: Request, res: Response) => {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ message: "Not authenticated" });
+  }
+
+  if (!["Agent", "Department Lead"].includes(user.role)) {
+    return res.status(403).json({ message: "Only agents and department leads can reroute tickets." });
+  }
+
+  const ticketId = parsePositiveInteger(req.params.id);
+  const departmentId = parsePositiveInteger(req.body.department_id);
+  const categoryId = parsePositiveInteger(req.body.category_id);
+  const reason = req.body.reason;
+  const publicMessage = req.body.public_message;
+
+  if (ticketId === null) {
+    return res.status(400).json({ message: "Invalid ticket ID. Must be a positive integer." });
+  }
+  if (departmentId === null) {
+    return res.status(400).json({ message: "department_id is required and must be a positive integer." });
+  }
+  if (categoryId === null) {
+    return res.status(400).json({ message: "category_id is required and must be a positive integer." });
+  }
+  if (typeof reason !== "string" || reason.trim().length === 0 || reason.trim().length > 4000) {
+    return res.status(400).json({ message: "A reroute reason between 1 and 4000 characters is required." });
+  }
+  if (
+    publicMessage !== undefined &&
+    (typeof publicMessage !== "string" ||
+      publicMessage.trim().length === 0 ||
+      publicMessage.trim().length > 4000)
+  ) {
+    return res.status(400).json({ message: "public_message must contain between 1 and 4000 characters." });
+  }
+
+  try {
+    const result = await ticketService.rerouteTicket(
+      ticketId,
+      user,
+      departmentId,
+      categoryId,
+      reason.trim(),
+      typeof publicMessage === "string" ? publicMessage.trim() : undefined
+    );
+    if (!result.success) {
+      return res.status(result.statusCode).json({ message: result.message });
+    }
+
+    return res.status(result.statusCode).json({
+      message: result.message,
+      ticket: result.ticket
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
 
 export const getTicketById = async (req: Request, res: Response) => {
   const user = req.user;
@@ -381,6 +457,15 @@ export const updateTicket = async (req: Request, res: Response) => {
       ticket_request_type_id,
       assignee_id
     } = req.body;
+
+    if (
+      priority !== undefined &&
+      !["Agent", "Department Lead"].includes(user.role)
+    ) {
+      return res.status(403).json({
+        message: "Only agents and department leads can change ticket priority."
+      });
+    }
 
     const errors: string[] = [];
     const updateData: UpdateTicketDto = {};
@@ -524,7 +609,7 @@ export const updateTicket = async (req: Request, res: Response) => {
       return res.status(400).json({ message: "Validation failed", errors });
     }
 
-    const updatedTicket = await ticketService.updateTicket(ticketId, updateData);
+    const updatedTicket = await ticketService.updateTicket(ticketId, updateData, user);
     return res.status(200).json({ message: "Ticket updated successfully", ticket: updatedTicket });
   } catch (error) {
     return handleError(res, error);
@@ -680,6 +765,32 @@ export const getComments = async (req: Request, res: Response) => {
   }
 };
 
+export const getTicketEvents = async (req: Request, res: Response) => {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ message: "Not authenticated" });
+  }
+  if (user.role === "Employee") {
+    return res.status(403).json({ message: "Ticket events are only available to support staff." });
+  }
+
+  const ticketId = parsePositiveInteger(req.params.ticket_id);
+  if (!ticketId) {
+    return res.status(400).json({ message: "Invalid ticket ID." });
+  }
+
+  try {
+    const ticket = await ticketService.getTicketById(ticketId, user.role, false);
+    if (!ticket) {
+      return res.status(404).json({ message: "Ticket not found." });
+    }
+    const events = await ticketService.getTicketEvents(ticketId);
+    return res.status(200).json({ events });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
 // PATCH /api/comments/:id
 export const editComment = async (req: Request, res: Response) => {
   const user = req.user;
@@ -766,9 +877,15 @@ export const submitFeedback = async (req: Request, res: Response) => {
   }
 
   const feedbackComment = comment !== undefined ? comment : feedback;
+  if (typeof feedbackComment !== "string" || feedbackComment.trim().length === 0) {
+    return res.status(400).json({ message: "Feedback message is required." });
+  }
+  if (feedbackComment.trim().length > 5000) {
+    return res.status(400).json({ message: "Feedback message cannot exceed 5000 characters." });
+  }
 
   try {
-    const result = await ticketService.submitTicketFeedback(ticketId, user, ratingNum, feedbackComment);
+    const result = await ticketService.submitTicketFeedback(ticketId, user, ratingNum, feedbackComment.trim());
     if (!result.success) {
       return res.status(result.statusCode).json({ message: result.message });
     }
@@ -910,15 +1027,62 @@ export const getAgents = async (req: Request, res: Response) => {
     return res.status(401).json({ message: "Not authenticated" });
   }
 
-  const deptParam = req.query.department_id as string;
-  let deptId: number | null = null;
-  if (deptParam && /^\d+$/.test(deptParam.trim())) {
-    deptId = Number(deptParam.trim());
+  if (!["Agent", "Department Lead", "System Admin", "Platform Admin"].includes(user.role)) {
+    return res.status(403).json({ message: "Forbidden: Support staff access required." });
+  }
+
+  const hasDepartmentParam = req.query.department_id !== undefined;
+  const requestedDepartmentId = hasDepartmentParam
+    ? parsePositiveInteger(req.query.department_id)
+    : null;
+  if (hasDepartmentParam && requestedDepartmentId === null) {
+    return res.status(400).json({ message: "department_id must be a positive integer." });
+  }
+
+  let departmentId = requestedDepartmentId;
+  if (user.role === "Agent" || user.role === "Department Lead") {
+    const userDepartmentId = parsePositiveInteger(user.department_id);
+    if (userDepartmentId === null) {
+      return res.status(403).json({ message: "Your account is not assigned to a department." });
+    }
+    if (requestedDepartmentId !== null && requestedDepartmentId !== userDepartmentId) {
+      return res.status(403).json({ message: "You can only view agents in your department." });
+    }
+    departmentId = userDepartmentId;
   }
 
   try {
-    const agents = await ticketService.getAvailableAgents(deptId);
+    const agents = await ticketService.getAvailableAgents(departmentId);
     return res.status(200).json({ agents });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+// GET /api/tickets/department-stats
+export const getDepartmentStats = async (req: Request, res: Response) => {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ message: "Not authenticated" });
+  }
+
+  if (!["Department Lead", "System Admin", "Platform Admin"].includes(user.role)) {
+    return res.status(403).json({ message: "Forbidden: Department Lead or Admin role required." });
+  }
+
+  const requestedDept = parsePositiveInteger(req.query.department_id);
+  const userDept = parsePositiveInteger(user.department_id);
+  const targetDeptId = user.role === "Department Lead" ? userDept : (requestedDept ?? userDept);
+
+  if (targetDeptId === null) {
+    return res.status(400).json({ message: "Department ID is required." });
+  }
+
+  const days = parsePositiveInteger(req.query.days) ?? 30;
+
+  try {
+    const stats = await ticketService.getDepartmentLeadStats(targetDeptId, days);
+    return res.status(200).json(stats);
   } catch (error) {
     return handleError(res, error);
   }

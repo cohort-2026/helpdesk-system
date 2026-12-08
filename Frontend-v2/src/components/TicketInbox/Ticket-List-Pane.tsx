@@ -1,9 +1,24 @@
+import { useState } from "react"
 import { Link } from "react-router"
-import { ChevronDown } from "lucide-react"
 import { Avatar, AvatarFallback } from "#components/ui/avatar"
 import { PriorityBadge } from "#components/AgentHome/prioritybadge"
 import { SlaChip } from "#components/AgentHome/sla-chip"
+import { compareResolutionSla, useSlaNow } from "@/lib/sla"
 import { slaOf, type Ticket } from "./ticket-data"
+
+const STATUS_FILTERS = [
+  "Open",
+  "Waiting on employee",
+  "Pending approval",
+  "Closed",
+  "All",
+] as const
+
+type StatusFilter = (typeof STATUS_FILTERS)[number]
+
+function parseStatusFilter(value: string): StatusFilter {
+  return STATUS_FILTERS.find((status) => status === value) ?? "Open"
+}
 
 export function TicketListPane({
   tickets,
@@ -14,18 +29,54 @@ export function TicketListPane({
   selectedId?: string
   loading?: boolean
 }) {
-  // Resolved tickets leave "My open"
-  const open = tickets.filter((t) => t.status !== "Resolved")
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("Open")
+  const now = useSlaNow()
+  const filteredTickets = tickets.filter(
+    (ticket) => statusFilter === "All" || ticket.status === statusFilter,
+  ).sort((a, b) => compareResolutionSla(
+    {
+      resolution_due_at: a.resolutionDueAt,
+      resolved_at: a.resolvedAt,
+      resolution_target_minutes: a.resolutionTargetMinutes,
+      sla_due_soon_percent: a.dueSoonPercent,
+    },
+    {
+      resolution_due_at: b.resolutionDueAt,
+      resolved_at: b.resolvedAt,
+      resolution_target_minutes: b.resolutionTargetMinutes,
+      sla_due_soon_percent: b.dueSoonPercent,
+    },
+    now,
+  ))
+  const heading = statusFilter === "All"
+    ? "All tickets"
+    : statusFilter === "Open"
+      ? "My open"
+      : statusFilter
 
   return (
     <section className="flex w-64 shrink-0 flex-col border-r bg-white">
-      <div className="flex items-center justify-between border-b px-4 py-3">
-        <h2 className="text-xs font-semibold">
-          My open <span className="font-normal text-slate-400">{open.length}</span>
-        </h2>
-        <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500">
-          Due soonest <ChevronDown className="size-3" />
-        </span>
+      <div className="border-b px-4 py-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold">
+            {heading} <span className="font-normal text-slate-400">{filteredTickets.length}</span>
+          </h2>
+        </div>
+        <label htmlFor="ticket-status-filter" className="sr-only">
+          Filter tickets by status
+        </label>
+        <select
+          id="ticket-status-filter"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(parseStatusFilter(event.currentTarget.value))}
+          className="mt-2 h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        >
+          {STATUS_FILTERS.map((status) => (
+            <option key={status} value={status}>
+              {status === "All" ? "All statuses" : status}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="flex-1 overflow-y-auto">
@@ -39,12 +90,16 @@ export function TicketListPane({
               </div>
             ))}
           </div>
-        ) : open.length === 0 ? (
+        ) : filteredTickets.length === 0 ? (
           <p className="p-6 text-center text-xs text-slate-400">
-            No open tickets assigned to you.
+            {statusFilter === "Open"
+              ? "No open tickets assigned to you."
+              : statusFilter === "All"
+                ? "No tickets assigned to you."
+                : `No ${statusFilter.toLowerCase()} tickets assigned to you.`}
           </p>
         ) : (
-          open.map((t) => {
+          filteredTickets.map((t) => {
           const sla = slaOf(t)
           const selected = t.id === selectedId
           return (

@@ -1,12 +1,17 @@
 import type { Priority } from "#components/AgentHome/prioritybadge"
 import type { SlaState } from "#components/AgentHome/sla-chip"
+import { getSlaClock } from "@/lib/sla"
 
 export type Status = "Open" | "Waiting on employee" | "Pending approval" | "Resolved" | "Closed"
 
 export type Ticket = {
   id: string
+  departmentId?: number | null
+  department?: string
   title: string
   requester: string
+  assigneeName?: string | null
+  assigneeInitials?: string
   initials: string
   colour: string // avatar colour
   requesterInfo: string
@@ -15,14 +20,22 @@ export type Ticket = {
   status: Status
   sla: SlaState
   slaText: string
+  firstResponseDueAt?: string | null
+  resolutionDueAt?: string | null
+  firstResponseAt?: string | null
+  resolvedAt?: string | null
+  firstResponseTargetMinutes?: number | null
+  resolutionTargetMinutes?: number | null
+  dueSoonPercent?: number
   tags: string[]
+  feedback?: { rating?: number | null; comment?: string | null } | null
   created: string
   related?: { id: string; title: string }
 }
 
 // One thing in the conversation: either a grey "event" line or a message
 export type TimelineItem =
-  | { kind: "event"; id: string; text: string; time: string }
+  | { kind: "event"; id: string; text: string; time: string; occurredAt?: string }
   | {
       kind: "reply"
       id: string
@@ -34,6 +47,7 @@ export type TimelineItem =
       time: string
       internal?: boolean
       file?: string
+      occurredAt?: string
     }
 
 export const PRIORITY_LABEL: Record<Priority, string> = {
@@ -47,9 +61,15 @@ export const firstName = (fullName: string) => fullName.split(" ")[0]
 
 // The time label to show for a ticket (changes when it is waiting or resolved)
 export function slaOf(t: Ticket): { state: SlaState; text: string } {
-  if (t.status === "Waiting on employee" || t.status === "Pending approval") return { state: "waiting", text: "Waiting" }
-  if (t.status === "Resolved") return { state: "due", text: "Resolved" }
-  if (t.status === "Closed") return { state: "due", text: "Closed" }
+  if (t.resolutionDueAt !== undefined) {
+    const result = getSlaClock(
+      t.resolutionDueAt,
+      t.resolvedAt,
+      t.resolutionTargetMinutes,
+      t.dueSoonPercent ?? 25,
+    )
+    return { state: result.state, text: result.text }
+  }
   return { state: t.sla, text: t.slaText }
 }
 
