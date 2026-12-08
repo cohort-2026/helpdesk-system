@@ -1,10 +1,11 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router";
-import { Zap } from "lucide-react";
+import { Plus, Zap } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
 import { Button } from "#components/ui/button";
 import { Card, CardContent } from "#components/ui/card";
+import { Dialog, DialogContent } from "#components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -14,6 +15,9 @@ import {
   TableRow,
 } from "#components/ui/table";
 import { useAuth } from "#context/AuthContext";
+import { useUsers } from "#context/UsersContext"; // NEW
+import { useDepartments, type Department } from "#hooks/useDepartments"; // NEW
+import ManageMembersModal from "../../components/ManageMembersModal"; // NEW (check this path)
 import { fetchDepartmentStats } from "../../services/ticketService";
 import type { DepartmentLeadStats } from "#types/ticket.types";
 
@@ -60,6 +64,15 @@ export default function TeamWorkload() {
   const [stats, setStats] = useState<DepartmentLeadStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // NEW: the people list and the add/remove functions your colleague's pop-up needs.
+  // CHECK: these names must match what the System Admin Departments page uses.
+  const { users, fetchUsers } = useUsers();
+  const { addMembers, removeMember } = useDepartments();
+
+  // NEW: is the pop-up open, and the green message after adding someone
+  const [manageOpen, setManageOpen] = useState(false);
+  const [successMessage, setSuccessMessage] = useState("");
 
   const loadData = useCallback(async () => {
     try {
@@ -142,6 +155,45 @@ export default function TeamWorkload() {
     },
   ];
 
+  /* ---------- NEW: everything the pop-up needs ---------- */
+
+  // The lead's own department, in the shape the pop-up expects
+  const departmentForModal = {
+    department_id: user?.department_id ?? 0,
+    department_name: deptName,
+    lead_id: user?.user_id ?? user?.id,
+  } as unknown as Department;
+
+  // The lead may only see people in their own department, or people with
+  // no department yet. Nobody gets pulled out of another department.
+  const myDepartmentId = Number(user?.department_id);
+  const usersForModal = (users ?? []).filter(
+    (u) =>
+      u.department_id === null ||
+      u.department_id === undefined ||
+      Number(u.department_id) === myDepartmentId,
+  );
+
+  async function handleAddMembers(
+    departmentId: string | number,
+    userIds: (string | number)[],
+  ) {
+    await addMembers(departmentId, userIds);
+    setSuccessMessage(
+      `${userIds.length} ${userIds.length === 1 ? "member was" : "members were"} added to ${deptName}.`,
+    );
+    await Promise.all([loadData(), fetchUsers()]); // refresh the table and the list
+  }
+
+  async function handleRemoveMember(
+    departmentId: string | number,
+    userId: string | number,
+  ) {
+    await removeMember(departmentId, userId);
+    setSuccessMessage("");
+    await Promise.all([loadData(), fetchUsers()]);
+  }
+
   return (
     <div className="space-y-4 p-6">
       {/* Header */}
@@ -152,7 +204,29 @@ export default function TeamWorkload() {
             {deptName} · {withLoad.length} {withLoad.length === 1 ? "member" : "members"}
           </p>
         </div>
+
+        {/* NEW: the Add member button */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setSuccessMessage("");
+            void fetchUsers(); // get the latest list of people
+            setManageOpen(true);
+          }}
+        >
+          <Plus className="mr-1 size-4" />
+          Add member
+        </Button>
       </div>
+
+      {/* NEW: green message after members are added */}
+      {successMessage && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+          {successMessage}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
@@ -303,6 +377,19 @@ export default function TeamWorkload() {
         Only members of {deptName} are listed. Admins and other departments
         never appear here.
       </p>
+
+      {/* NEW: the pop-up with your colleague's Manage Members screen inside */}
+      <Dialog open={manageOpen} onOpenChange={setManageOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <ManageMembersModal
+            department={departmentForModal}
+            allUsers={usersForModal}
+            onAddMembers={handleAddMembers}
+            onRemoveMember={handleRemoveMember}
+            onClose={() => setManageOpen(false)}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
