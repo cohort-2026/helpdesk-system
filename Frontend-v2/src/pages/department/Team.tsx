@@ -15,9 +15,9 @@ import {
   TableRow,
 } from "#components/ui/table";
 import { useAuth } from "#context/AuthContext";
-import { useUsers } from "#context/UsersContext"; // NEW
-import { useDepartments, type Department } from "#hooks/useDepartments"; // NEW
-import ManageMembersModal from "../../components/ManageMembersModal"; // NEW (check this path)
+import { useUsers, type User } from "#context/UsersContext";
+import { useDepartments, type Department } from "#hooks/useDepartments";
+import ManageMembersModal from "../../components/ManageMembersModal";
 import { fetchDepartmentStats } from "../../services/ticketService";
 import type { DepartmentLeadStats } from "#types/ticket.types";
 
@@ -65,12 +65,10 @@ export default function TeamWorkload() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // NEW: the people list and the add/remove functions your colleague's pop-up needs.
   // CHECK: these names must match what the System Admin Departments page uses.
-  const { users, fetchUsers } = useUsers();
+  const { users, fetchUsers, loading: usersLoading, error: usersError } = useUsers();
   const { addMembers, removeMember } = useDepartments();
 
-  // NEW: is the pop-up open, and the green message after adding someone
   const [manageOpen, setManageOpen] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
 
@@ -155,24 +153,41 @@ export default function TeamWorkload() {
     },
   ];
 
-  /* ---------- NEW: everything the pop-up needs ---------- */
+  /* ---------- Everything the pop-up needs ---------- */
+
+  const myDepartmentId = Number(user?.department_id ?? 0);
 
   // The lead's own department, in the shape the pop-up expects
   const departmentForModal = {
-    department_id: user?.department_id ?? 0,
+    department_id: myDepartmentId,
     department_name: deptName,
     lead_id: user?.user_id ?? user?.id,
   } as unknown as Department;
 
-  // The lead may only see people in their own department, or people with
-  // no department yet. Nobody gets pulled out of another department.
-  const myDepartmentId = Number(user?.department_id);
-  const usersForModal = (users ?? []).filter(
+  // 1) CURRENT MEMBERS: the real people in your department.
+  //    This is the same data the table above uses, so it always works.
+  const membersForModal: User[] = withLoad.map((a) => ({
+    user_id: String(a.user_id),
+    id: String(a.user_id),
+    name: a.name,
+    surname: a.surname ?? "",
+    email: (a as unknown as { email?: string }).email ?? "",
+    role: a.role,
+    active: a.active,
+    department_id: myDepartmentId,
+  }));
+
+  // 2) PEOPLE YOU CAN ADD: users who have no department yet.
+  //    This comes from the general users list, so it only fills up if the
+  //    server lets a Department Lead see that list.
+  const memberIds = new Set(membersForModal.map((m) => String(m.user_id)));
+  const addableForModal = (users ?? []).filter(
     (u) =>
-      u.department_id === null ||
-      u.department_id === undefined ||
-      Number(u.department_id) === myDepartmentId,
+      !memberIds.has(String(u.user_id)) &&
+      (u.department_id === null || u.department_id === undefined),
   );
+
+  const allUsersForModal = [...membersForModal, ...addableForModal];
 
   async function handleAddMembers(
     departmentId: string | number,
@@ -205,14 +220,14 @@ export default function TeamWorkload() {
           </p>
         </div>
 
-        {/* NEW: the Add member button */}
+        {/* The Add member button */}
         <Button
           type="button"
           variant="outline"
           size="sm"
           onClick={() => {
             setSuccessMessage("");
-            void fetchUsers(); // get the latest list of people
+            void fetchUsers(); // get the latest list of people you can add
             setManageOpen(true);
           }}
         >
@@ -221,7 +236,7 @@ export default function TeamWorkload() {
         </Button>
       </div>
 
-      {/* NEW: green message after members are added */}
+      {/* Green message after members are added */}
       {successMessage && (
         <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
           {successMessage}
@@ -378,12 +393,20 @@ export default function TeamWorkload() {
         never appear here.
       </p>
 
-      {/* NEW: the pop-up with your colleague's Manage Members screen inside */}
+      {/* The pop-up with your colleague's Manage Members screen inside */}
       <Dialog open={manageOpen} onOpenChange={setManageOpen}>
         <DialogContent className="sm:max-w-lg">
+          {usersLoading && (
+            <p className="text-xs text-muted-foreground">Loading people…</p>
+          )}
+          {usersError && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+              The list of people you can add could not load: {usersError}
+            </div>
+          )}
           <ManageMembersModal
             department={departmentForModal}
-            allUsers={usersForModal}
+            allUsers={allUsersForModal}
             onAddMembers={handleAddMembers}
             onRemoveMember={handleRemoveMember}
             onClose={() => setManageOpen(false)}
