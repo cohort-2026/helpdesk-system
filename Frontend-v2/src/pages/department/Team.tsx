@@ -13,7 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "#components/ui/table";
-import { useAuth } from "#context/AuthContext";
+import { useAuth } from "../../context/AuthContext";
 import { fetchDepartmentStats } from "../../services/ticketService";
 import type { DepartmentLeadStats } from "#types/ticket.types";
 

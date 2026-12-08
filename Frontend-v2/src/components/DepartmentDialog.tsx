@@ -22,6 +22,12 @@ export default function DepartmentDialog({ department, leads = [], onCancel, onS
   const [leadId, setLeadId] = useState<string>("none");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const selectedLead = leads.find((lead) => String(lead.user_id) === leadId);
+  const selectedLeadName = selectedLead
+    ? `${selectedLead.name} ${selectedLead.surname}`.trim()
+    : department?.departmentLead ||
+      [department?.lead_name, department?.lead_surname].filter(Boolean).join(" ") ||
+      "Unknown lead";
 
   useEffect(() => {
     if (department) {
@@ -126,7 +132,9 @@ export default function DepartmentDialog({ department, leads = [], onCancel, onS
             <Label className="text-xs">Department Lead</Label>
             <Select value={leadId} onValueChange={(val) => val && setLeadId(val)} disabled={saving}>
               <SelectTrigger className="h-9 w-full text-xs">
-                <SelectValue placeholder="Select lead" />
+                <SelectValue placeholder="Select lead">
+                  {leadId === "none" ? "No Lead (Unassigned)" : selectedLeadName}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="none" className="text-xs">No Lead (Unassigned)</SelectItem>
