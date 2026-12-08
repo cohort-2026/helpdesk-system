@@ -7,6 +7,7 @@ import React, {
   useRef,
   type ReactNode,
 } from "react";
+import { API_URL } from "#lib/apiConfig";
 
 // Define the role types
 export type Role = 'Employee' | 'Agent' | 'Department Lead' | 'System Admin' | 'Platform Admin' | null;
@@ -40,7 +41,7 @@ interface AuthResponse {
 }
 
 const requestAuthSession = async (): Promise<AuthResponse | null> => {
-  const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/me`, {
+  const response = await fetch(`${API_URL}/api/auth/me`, {
     credentials: "include",
   });
   if (!response.ok) return null;
@@ -142,7 +143,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     clearExpiryTimeout();
     setUser(null);
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/logout`, {
+      const response = await fetch(`${API_URL}/api/auth/logout`, {
         method: "POST",
         credentials: "include",
       });

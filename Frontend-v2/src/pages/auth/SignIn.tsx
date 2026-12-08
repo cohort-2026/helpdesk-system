@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from "#components/ui/alert";
 import { useAuth, type User } from "../../context/AuthContext";
 import { useNavigate, Link } from "react-router";
 import axios from "axios";
+import { API_URL } from "#lib/apiConfig";
 
 const tickets = [
   {
@@ -74,7 +75,7 @@ const SignIn = () => {
 
     try {
       const response = await axios.post<{ user: User; expiresAt: number }>(
-        `${import.meta.env.VITE_API_URL}/api/auth/login`,
+        `${API_URL}/api/auth/login`,
         { email, password },
         { withCredentials: true },
       );

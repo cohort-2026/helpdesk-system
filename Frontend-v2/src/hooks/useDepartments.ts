@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
+import { API_URL } from "#lib/apiConfig";
 
-const API = `${import.meta.env.VITE_API_URL}/api`;
+const API = `${API_URL}/api`;
 
 export interface Department {
   department_id: string | number;

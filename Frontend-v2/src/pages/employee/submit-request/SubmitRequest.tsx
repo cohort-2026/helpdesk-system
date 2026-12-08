@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "../../../components/ui/button";
 import { useTickets } from "#hooks/useTickets";
+import { API_URL } from "#lib/apiConfig";
 
 declare global {
   interface ImportMetaEnv {
-    readonly VITE_API_URL: string;
+    readonly VITE_API_URL?: string;
   }
 
   interface ImportMeta {
@@ -55,7 +56,7 @@ export default function SubmitRequest() {
 
   // Employee READS categories. Does not create them.
   useEffect(() => {
-    fetch(`${import.meta.env.VITE_API_URL}/api/categories?status=active`, {
+    fetch(`${API_URL}/api/categories?status=active`, {
       credentials: "include",
     })
       .then((r) => {

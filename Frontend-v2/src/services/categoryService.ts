@@ -1,6 +1,7 @@
 import axios from "axios";
+import { API_URL } from "#lib/apiConfig";
 
-const API = `${import.meta.env.VITE_API_URL}/api/categories`;
+const API = `${API_URL}/api/categories`;
 
 export type CategoryPriority = "low" | "normal" | "high" | "urgent";
 export type CategoryFieldType = "text" | "number" | "longtext" | "date";

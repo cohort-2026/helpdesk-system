@@ -1,6 +1,7 @@
 import axios from "axios";
+import { API_URL } from "#lib/apiConfig";
 
-const API = `${import.meta.env.VITE_API_URL}/api/macros`;
+const API = `${API_URL}/api/macros`;
 
 export type MacroStatusAction = "none" | "open" | "waiting_on_employee" | "resolved";
 export type MacroScope = "me" | "department" | "all";

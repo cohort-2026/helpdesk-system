@@ -9,6 +9,7 @@ import { Link } from "react-router";
 import axios from "axios";
 import { Alert, AlertDescription } from "#components/ui/alert";
 import Brand from "#components/Brand";
+import { API_URL } from "#lib/apiConfig";
 
 function BackToSignIn() {
   return (
@@ -121,7 +122,7 @@ export default function ForgotPassword({}) {
 
     try {
       await axios.post(
-        `${import.meta.env.VITE_API_URL}/api/auth/forgot-password`,
+        `${API_URL}/api/auth/forgot-password`,
         { email },
         { withCredentials: true },
       );

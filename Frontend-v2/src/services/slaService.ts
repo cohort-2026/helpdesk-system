@@ -1,7 +1,8 @@
 import axios from "axios";
+import { API_URL } from "#lib/apiConfig";
 
 const api = axios.create({
-  baseURL: `${import.meta.env.VITE_API_URL}/api/sla-policies`,
+  baseURL: `${API_URL}/api/sla-policies`,
   withCredentials: true,
 });
 

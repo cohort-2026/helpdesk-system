@@ -7,6 +7,7 @@ import { Button } from "#components/ui/button";
 import { useNavigate, useSearchParams } from "react-router";
 import axios from "axios";
 import { cn } from "#lib/utils";
+import { API_URL } from "#lib/apiConfig";
 import { Alert, AlertDescription } from "#components/ui/alert";
 
 function getRules({ password, confirmPassword }: { password: string; confirmPassword: string }) {
@@ -58,7 +59,7 @@ export default function ResetPassword({}) {
 
     try {
       await axios.post(
-        `${import.meta.env.VITE_API_URL}/api/auth/reset-password`,
+        `${API_URL}/api/auth/reset-password`,
         { token, newPassword: password },
         { withCredentials: true },
       );

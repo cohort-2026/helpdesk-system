@@ -13,8 +13,9 @@ import type {
   DepartmentLeadStats,
 } from "../types/ticket.types";
 import type { Category } from "./categoryService";
+import { API_URL } from "#lib/apiConfig";
 
-const API = `${import.meta.env.VITE_API_URL}/api`;
+const API = `${API_URL}/api`;
 
 const api = axios.create({
   baseURL: API,
