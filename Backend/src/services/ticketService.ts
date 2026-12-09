@@ -42,10 +42,7 @@ const TICKET_SELECT_FIELDS = `
   t.created_at,
   t.updated_at,
   t.deleted_at,
-  t.first_response_due_at,
-  t.resolution_due_at,
   t.first_response_at,
-  t.resolved_at,
   t.first_response_target_minutes,
   t.resolution_target_minutes,
   (SELECT due_soon_percent
@@ -123,8 +120,6 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
     extra_fields = {},
   } = dto;
 
-  const firstResponseHours = priority === "High" ? 2 : priority === "Medium" ? 4 : 8;
-  const resolutionHours = priority === "High" ? 8 : priority === "Medium" ? 24 : 48;
   const startSlaClock = status !== "Pending approval";
 
   const insertResult = await pool.query(
@@ -147,48 +142,32 @@ export const createTicket = async (dto: CreateTicketDto): Promise<Ticket> => {
       resolution_due_at,
       created_at,
       updated_at,
-      first_response_due_at,
-      resolution_due_at,
       first_response_target_minutes,
       resolution_target_minutes
     )
     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb,
-           ticket_clock.created_at, ticket_clock.created_at,
-           ticket_clock.created_at + (policy.first_response_minutes * INTERVAL '1 minute'),
-           ticket_clock.created_at + (policy.resolution_minutes * INTERVAL '1 minute'),
+           CASE WHEN $12 THEN ticket_clock.created_at + (policy.first_response_minutes * INTERVAL '1 minute') END,
+           CASE WHEN $12 THEN ticket_clock.created_at + (policy.resolution_minutes * INTERVAL '1 minute') END,
+           ticket_clock.created_at,
+           ticket_clock.created_at,
            policy.first_response_minutes, policy.resolution_minutes
     FROM ticket_clock
     JOIN sla_policy policy ON policy.priority = $6
     RETURNING ticket_id`,
-    startSlaClock
-      ? [
-          title,
-          description,
-          department_id,
-          category_id,
-          request_type_id,
-          priority,
-          status,
-          requester_id,
-          assignee_id,
-          step,
-          JSON.stringify(extra_fields || {}),
-          firstResponseHours,
-          resolutionHours
-        ]
-      : [
-          title,
-          description,
-          department_id,
-          category_id,
-          request_type_id,
-          priority,
-          status,
-          requester_id,
-          assignee_id,
-          step,
-          JSON.stringify(extra_fields || {})
-        ]
+    [
+      title,
+      description,
+      department_id,
+      category_id,
+      request_type_id,
+      priority,
+      status,
+      requester_id,
+      assignee_id,
+      step,
+      JSON.stringify(extra_fields || {}),
+      startSlaClock
+    ]
   );
 
   if (!insertResult.rows[0]) {
