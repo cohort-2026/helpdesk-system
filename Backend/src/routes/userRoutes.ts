@@ -10,7 +10,7 @@ router.post("/create", requireAuth, createUser);
 // Read
 router.get("/", requireAuth, fetchUser);
 router.get("/getUser", requireAuth, fetchUser);
-router.get("/available", requireAuth, fetchAvailableUsers);
+router.get("/available", requireAuth, fetchAvailableUsers); // must stay above /:id
 router.get("/:id", requireAuth, fetchUser);
 
 // Update

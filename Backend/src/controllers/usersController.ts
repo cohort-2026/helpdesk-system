@@ -223,6 +223,8 @@ export const deactivateUser = async (req: Request, res: Response, next: NextFunc
     }
 };
 
+// Lets Department Leads (and System Admins) see people who can be added to a department:
+// active Agents/Employees who have no department yet.
 export const fetchAvailableUsers = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const authUser = (req as any).user;
@@ -236,17 +238,6 @@ export const fetchAvailableUsers = async (req: Request, res: Response, next: Nex
 
         const users = await userServices.getAllUsers(["Agent", "Employee"]);
 
-        // TEMPORARY: shows everyone the server found, so we can see why some are missing
-        console.log(
-            "all users from getAllUsers:",
-            users.map((u) => ({
-                name: u.name,
-                role: u.role,
-                active: u.active,
-                department_id: u.department_id,
-            }))
-        );
-
         const available = users
             .filter(
                 (u) =>
@@ -254,8 +245,6 @@ export const fetchAvailableUsers = async (req: Request, res: Response, next: Nex
                     (u.department_id === null || u.department_id === undefined)
             )
             .map(({ password: _, ...u }) => u);
-
-        console.log("people sent to the page:", available.length);
 
         res.status(200).json({ users: available });
     } catch (error) {

@@ -71,9 +71,12 @@ export default function TeamWorkload() {
   const [manageOpen, setManageOpen] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
 
-  // People who can be added (loaded from the new /available route)
+  // People who can be added (loaded from the /available route)
   const [availableUsers, setAvailableUsers] = useState<User[]>([]);
   const [availableError, setAvailableError] = useState<string | null>(null);
+
+  // People you just added (so they show in Assigned Members straight away)
+  const [addedUsers, setAddedUsers] = useState<User[]>([]);
 
   const loadData = useCallback(async () => {
     try {
@@ -182,8 +185,8 @@ export default function TeamWorkload() {
     lead_id: user?.user_id ?? user?.id,
   } as unknown as Department;
 
-  // 1) CURRENT MEMBERS: the real people in your department.
-  const membersForModal: User[] = withLoad.map((a) => ({
+  // 1) CURRENT MEMBERS: the people in your table...
+  const tableMembers: User[] = withLoad.map((a) => ({
     user_id: String(a.user_id),
     id: String(a.user_id),
     name: a.name,
@@ -194,11 +197,19 @@ export default function TeamWorkload() {
     department_id: myDepartmentId,
   }));
 
-  // 2) PEOPLE YOU CAN ADD: they come from the new /available route.
+  // ...plus people you just added who are not in the table data
+  const tableIds = new Set(tableMembers.map((m) => String(m.user_id)));
+  const extraMembers: User[] = addedUsers
+    .filter((u) => !tableIds.has(String(u.user_id)))
+    .map((u) => ({ ...u, department_id: myDepartmentId }));
+
+  const membersForModal: User[] = [...tableMembers, ...extraMembers];
+
+  // 2) PEOPLE YOU CAN ADD: they come from the /available route.
   const memberIds = new Set(membersForModal.map((m) => String(m.user_id)));
-  const addableForModal = availableUsers.filter(
-    (u) => !memberIds.has(String(u.user_id)),
-  );
+  const addableForModal = availableUsers
+    .filter((u) => !memberIds.has(String(u.user_id)))
+    .map((u) => ({ ...u, department_id: null })); // so they show in the "Add Members" tab
 
   const allUsersForModal = [...membersForModal, ...addableForModal];
 
@@ -206,7 +217,11 @@ export default function TeamWorkload() {
     departmentId: string | number,
     userIds: (string | number)[],
   ) {
+    const justAdded = availableUsers.filter((u) =>
+      userIds.map(String).includes(String(u.user_id)),
+    );
     await addMembers(departmentId, userIds);
+    setAddedUsers((prev) => [...prev, ...justAdded]);
     setSuccessMessage(
       `${userIds.length} ${userIds.length === 1 ? "member was" : "members were"} added to ${deptName}.`,
     );
@@ -218,6 +233,9 @@ export default function TeamWorkload() {
     userId: string | number,
   ) {
     await removeMember(departmentId, userId);
+    setAddedUsers((prev) =>
+      prev.filter((u) => String(u.user_id) !== String(userId)),
+    );
     setSuccessMessage("");
     await Promise.all([loadData(), loadAvailableUsers()]);
   }
@@ -236,8 +254,8 @@ export default function TeamWorkload() {
         {/* The Add member button */}
         <Button
           type="button"
-          variant="outline"
           size="sm"
+          className="bg-indigo-600 font-semibold text-white hover:bg-indigo-700"
           onClick={() => {
             setSuccessMessage("");
             void loadAvailableUsers(); // get the latest list of people you can add
@@ -407,7 +425,7 @@ export default function TeamWorkload() {
       </p>
 
       {/* The pop-up for adding/removing members */}
-       <Dialog open={manageOpen} onOpenChange={setManageOpen}>
+      <Dialog open={manageOpen} onOpenChange={setManageOpen}>
         <DialogContent className="sm:max-w-lg">
           {availableError && (
             <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
