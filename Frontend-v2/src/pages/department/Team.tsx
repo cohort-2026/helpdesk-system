@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router";
 import { Plus, Zap } from "lucide-react";
+import axios from "axios";
 
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
 import { Button } from "#components/ui/button";
@@ -15,7 +16,7 @@ import {
   TableRow,
 } from "#components/ui/table";
 import { useAuth } from "#context/AuthContext";
-import { useUsers, type User } from "#context/UsersContext";
+import type { User } from "#context/UsersContext";
 import { useDepartments, type Department } from "#hooks/useDepartments";
 import ManageMembersModal from "../../components/ManageMembersModal";
 import { fetchDepartmentStats } from "../../services/ticketService";
@@ -65,12 +66,14 @@ export default function TeamWorkload() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // CHECK: these names must match what the System Admin Departments page uses.
-  const { users, fetchUsers, loading: usersLoading, error: usersError } = useUsers();
   const { addMembers, removeMember } = useDepartments();
 
   const [manageOpen, setManageOpen] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
+
+  // People who can be added (loaded from the new /available route)
+  const [availableUsers, setAvailableUsers] = useState<User[]>([]);
+  const [availableError, setAvailableError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -82,6 +85,21 @@ export default function TeamWorkload() {
       setError(err instanceof Error ? err.message : "Failed to load team workload.");
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const loadAvailableUsers = useCallback(async () => {
+    try {
+      setAvailableError(null);
+      const res = await axios.get(
+        `${import.meta.env.VITE_API_URL}/api/users/available`,
+        { withCredentials: true },
+      );
+      setAvailableUsers(res.data?.users ?? []);
+    } catch (err: any) {
+      setAvailableError(
+        err.response?.data?.message || "Could not load available users.",
+      );
     }
   }, []);
 
@@ -165,7 +183,6 @@ export default function TeamWorkload() {
   } as unknown as Department;
 
   // 1) CURRENT MEMBERS: the real people in your department.
-  //    This is the same data the table above uses, so it always works.
   const membersForModal: User[] = withLoad.map((a) => ({
     user_id: String(a.user_id),
     id: String(a.user_id),
@@ -177,14 +194,10 @@ export default function TeamWorkload() {
     department_id: myDepartmentId,
   }));
 
-  // 2) PEOPLE YOU CAN ADD: users who have no department yet.
-  //    This comes from the general users list, so it only fills up if the
-  //    server lets a Department Lead see that list.
+  // 2) PEOPLE YOU CAN ADD: they come from the new /available route.
   const memberIds = new Set(membersForModal.map((m) => String(m.user_id)));
-  const addableForModal = (users ?? []).filter(
-    (u) =>
-      !memberIds.has(String(u.user_id)) &&
-      (u.department_id === null || u.department_id === undefined),
+  const addableForModal = availableUsers.filter(
+    (u) => !memberIds.has(String(u.user_id)),
   );
 
   const allUsersForModal = [...membersForModal, ...addableForModal];
@@ -197,7 +210,7 @@ export default function TeamWorkload() {
     setSuccessMessage(
       `${userIds.length} ${userIds.length === 1 ? "member was" : "members were"} added to ${deptName}.`,
     );
-    await Promise.all([loadData(), fetchUsers()]); // refresh the table and the list
+    await Promise.all([loadData(), loadAvailableUsers()]); // refresh the table and the list
   }
 
   async function handleRemoveMember(
@@ -206,7 +219,7 @@ export default function TeamWorkload() {
   ) {
     await removeMember(departmentId, userId);
     setSuccessMessage("");
-    await Promise.all([loadData(), fetchUsers()]);
+    await Promise.all([loadData(), loadAvailableUsers()]);
   }
 
   return (
@@ -227,7 +240,7 @@ export default function TeamWorkload() {
           size="sm"
           onClick={() => {
             setSuccessMessage("");
-            void fetchUsers(); // get the latest list of people you can add
+            void loadAvailableUsers(); // get the latest list of people you can add
             setManageOpen(true);
           }}
         >
@@ -393,15 +406,12 @@ export default function TeamWorkload() {
         never appear here.
       </p>
 
-      {/* The pop-up with your colleague's Manage Members screen inside */}
-      <Dialog open={manageOpen} onOpenChange={setManageOpen}>
+      {/* The pop-up for adding/removing members */}
+       <Dialog open={manageOpen} onOpenChange={setManageOpen}>
         <DialogContent className="sm:max-w-lg">
-          {usersLoading && (
-            <p className="text-xs text-muted-foreground">Loading people…</p>
-          )}
-          {usersError && (
+          {availableError && (
             <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
-              The list of people you can add could not load: {usersError}
+              The list of people you can add could not load: {availableError}
             </div>
           )}
           <ManageMembersModal

@@ -222,3 +222,43 @@ export const deactivateUser = async (req: Request, res: Response, next: NextFunc
         next(error);
     }
 };
+
+export const fetchAvailableUsers = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const authUser = (req as any).user;
+        if (!authUser) {
+            return res.status(401).json({ message: "Not authenticated" });
+        }
+
+        if (authUser.role !== "Department Lead" && authUser.role !== "System Admin") {
+            return res.status(403).json({ message: "You do not have permission to view available users." });
+        }
+
+        const users = await userServices.getAllUsers(["Agent", "Employee"]);
+
+        // TEMPORARY: shows everyone the server found, so we can see why some are missing
+        console.log(
+            "all users from getAllUsers:",
+            users.map((u) => ({
+                name: u.name,
+                role: u.role,
+                active: u.active,
+                department_id: u.department_id,
+            }))
+        );
+
+        const available = users
+            .filter(
+                (u) =>
+                    u.active !== false &&
+                    (u.department_id === null || u.department_id === undefined)
+            )
+            .map(({ password: _, ...u }) => u);
+
+        console.log("people sent to the page:", available.length);
+
+        res.status(200).json({ users: available });
+    } catch (error) {
+        next(error);
+    }
+};
