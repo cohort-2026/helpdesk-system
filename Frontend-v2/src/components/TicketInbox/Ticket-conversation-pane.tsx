@@ -7,6 +7,8 @@ import {
   Lock,
   MoreHorizontal,
   Paperclip,
+  Search,
+  X,
   Zap,
 } from "lucide-react";
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
@@ -19,6 +21,12 @@ import {
   type TimelineItem,
 } from "./ticket-data";
 import { MoveTicketDialog } from "#components/MoveTicket";
+import {
+  fetchMacros,
+  incrementMacroUses,
+  type Macro,
+  type MacroStatusAction,
+} from "../../services/macroService";
 
 export function TicketConversationPane({
   ticket,
@@ -47,6 +55,72 @@ export function TicketConversationPane({
   const bottomRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
 
+  // Macros state
+  const [macrosOpen, setMacrosOpen] = useState(false);
+  const [macros, setMacros] = useState<Macro[]>([]);
+  const [macrosLoading, setMacrosLoading] = useState(false);
+  const [macroSearch, setMacroSearch] = useState("");
+  const [appliedMacro, setAppliedMacro] = useState<Macro | null>(null);
+  const macroBoxRef = useRef<HTMLDivElement>(null);
+
+  // Load active macros for this agent/department
+  useEffect(() => {
+    let active = true;
+    setMacrosLoading(true);
+    fetchMacros({ active: true })
+      .then((list) => {
+        if (active) setMacros(list);
+      })
+      .catch(() => {
+        if (active) setMacros([]);
+      })
+      .finally(() => {
+        if (active) setMacrosLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Close macro picker when clicking outside
+  useEffect(() => {
+    if (!macrosOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (macroBoxRef.current && !macroBoxRef.current.contains(e.target as Node)) {
+        setMacrosOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [macrosOpen]);
+
+  const MACRO_STATUS_MAP: Record<MacroStatusAction, Status | null> = {
+    none: null,
+    open: "Open",
+    waiting_on_employee: "Waiting on employee",
+    resolved: "Resolved",
+  };
+
+  const applyMacro = (m: Macro) => {
+    const filled = m.body
+      .replace(/\{\{\s*requester\.first_name\s*\}\}/g, firstName(ticket.requester || "there"))
+      .replace(/\{\{\s*ticket\.ref\s*\}\}/g, ticket.id)
+      .replace(/\{\{\s*ticket\.title\s*\}\}/g, ticket.title)
+      .replace(/\{\{\s*agent\.first_name\s*\}\}/g, firstName(agentName || "Support"));
+
+    setText((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${filled}` : filled));
+    setTab("public");
+    setAppliedMacro(m);
+    setMacrosOpen(false);
+    setMacroSearch("");
+  };
+
+  const filteredMacros = macros.filter((m) => {
+    const q = macroSearch.trim().toLowerCase();
+    if (!q) return true;
+    return m.title.toLowerCase().includes(q) || m.body.toLowerCase().includes(q);
+  });
+
   // Scroll to the newest message when something is added
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -54,8 +128,21 @@ export function TicketConversationPane({
 
   const send = (setWaiting: boolean) => {
     if (!text.trim()) return;
-    onSend(text.trim(), tab === "internal", setWaiting);
+    const macroStatus = appliedMacro ? MACRO_STATUS_MAP[appliedMacro.status] : null;
+    const shouldSetWaiting = setWaiting || macroStatus === "Waiting on employee";
+
+    onSend(text.trim(), tab === "internal", shouldSetWaiting);
+
+    if (!setWaiting && macroStatus && macroStatus !== "Waiting on employee") {
+      onSetStatus(macroStatus);
+    }
+
+    if (appliedMacro) {
+      incrementMacroUses(appliedMacro.macro_id).catch(() => {});
+    }
+
     setText("");
+    setAppliedMacro(null);
     setMenuOpen(false);
   };
 
@@ -258,13 +345,88 @@ export function TicketConversationPane({
             className="w-full resize-none bg-transparent px-3 py-2 text-xs outline-none placeholder:text-slate-400"
           />
 
+          {appliedMacro && appliedMacro.status !== "none" && (
+            <div className="mx-3 mb-1.5 inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] text-indigo-700">
+              <Zap className="size-3" />
+              <span>
+                On send: set status to{" "}
+                <strong>{MACRO_STATUS_MAP[appliedMacro.status]}</strong>
+              </span>
+              <button
+                type="button"
+                aria-label="Clear macro status action"
+                onClick={() => setAppliedMacro(null)}
+                className="ml-0.5 rounded hover:bg-indigo-100 p-0.5"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 px-2 pb-2">
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700"
-            >
-              <Zap className="size-3" /> Macros
-            </button>
+            <div ref={macroBoxRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMacrosOpen((o) => !o)}
+                className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+              >
+                <Zap className="size-3" /> Macros
+              </button>
+
+              {macrosOpen && (
+                <div className="absolute bottom-8 left-0 z-20 w-80 rounded-lg border bg-white shadow-lg">
+                  <div className="border-b p-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="search"
+                        value={macroSearch}
+                        onChange={(e) => setMacroSearch(e.target.value)}
+                        placeholder="Search macros…"
+                        autoFocus
+                        className="h-7 w-full rounded-md border bg-slate-50 pl-7 pr-2 text-xs outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto p-1">
+                    {macrosLoading ? (
+                      <p className="p-3 text-center text-xs text-slate-400">
+                        Loading macros…
+                      </p>
+                    ) : filteredMacros.length === 0 ? (
+                      <p className="p-3 text-center text-xs text-slate-400">
+                        {macroSearch.trim()
+                          ? "No macros match your search."
+                          : "No active macros available."}
+                      </p>
+                    ) : (
+                      filteredMacros.map((m) => (
+                        <button
+                          key={m.macro_id}
+                          type="button"
+                          onClick={() => applyMacro(m)}
+                          className="w-full rounded-md px-2.5 py-2 text-left hover:bg-indigo-50/70"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-xs font-medium text-slate-900">
+                              {m.title}
+                            </span>
+                            {m.status !== "none" && (
+                              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                {MACRO_STATUS_MAP[m.status]}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-500">
+                            {m.body}
+                          </p>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               aria-label="Attach a file"

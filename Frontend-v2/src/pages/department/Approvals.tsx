@@ -22,7 +22,7 @@ import {
 } from "#components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
 import { Textarea } from "#components/ui/textarea";
-import { useAuth } from "#context/AuthContext";
+import { useAuth } from "../../context/AuthContext";
 import {
   approveTicket,
   fetchTickets,

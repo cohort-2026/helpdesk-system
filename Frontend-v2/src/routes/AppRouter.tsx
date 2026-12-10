@@ -30,6 +30,7 @@ import EmployeeTicketDetail from "../pages/employee/EmployeeTicketDetail";
 import ResolvedByMe from "../pages/agent/ResolvedByMe";
 import Sla from "../pages/systemAdmin/Sla";
 import AgentProfile from "../components/AgentHome/AgentProfile";
+import Macros from "../pages/department/Macros";
 
 const AppRouter = () => {
   return (
@@ -76,6 +77,7 @@ const AppRouter = () => {
             <Route path="reports" element={<DepartmentReports />} />
             <Route path="tickets/:id" element={<TicketInbox />} />
             <Route path="profile" element={<UserProfile />} />
+            <Route path="macros" element={<Macros />} />
           </Route>
         </Route>
 

@@ -23,7 +23,7 @@ import {
   TableRow,
 } from "#components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "#components/ui/tabs";
-import { useAuth } from "#context/AuthContext";
+import { useAuth } from "../../context/AuthContext";
 import {
   assignTicket,
   fetchAgents,

@@ -124,6 +124,10 @@ export const updateUser = async (req: Request, res: Response, next: NextFunction
         }
 
         const { password: _, ...userWithoutPassword } = updatedUser;
+        const newPassword = (updatePayload as any).password || (req.body as any).password;
+if (newPassword && updatedUser?.email) {
+  await sendTempPasswordEmail(updatedUser.email, newPassword);
+}
         res.status(200).json({ message: "User updated successfully", user: userWithoutPassword });
     } catch (error) {
         next(error);

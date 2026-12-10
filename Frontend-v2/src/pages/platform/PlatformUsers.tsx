@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useUsers } from "@/context/UsersContext";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,29 +32,32 @@ import {
 } from "@/components/ui/table";
 
 export default function PlatformUsers() {
-  const [admins, setAdmins] = useState<any[]>([]);
+  const { users, loading, createUser, toggleUserStatus, updateUser } =
+    useUsers();
+
+  // Turn real users into what your table expects
+  const admins = users.map((u: any) => ({
+    id: u.id || u._id,
+    name:
+      `${u.firstName || ""} ${u.surname || u.lastName || ""}`.trim() || u.email,
+    initials:
+      `${u.firstName?.[0] || "U"}${u.surname?.[0] || u.lastName?.[0] || ""}`.toUpperCase(),
+    email: u.email,
+    status: u.status || "Active",
+    lastSignIn: u.lastSignIn || "Never",
+    role: u.role,
+  }));
   const [showAdd, setShowAdd] = useState(false);
   const [firstName, setFirstName] = useState("");
   const [surname, setSurname] = useState("");
   const [email, setEmail] = useState("");
 
-  const addAdmin = () => {
-    if (!firstName || !surname || !email) return;
-    setAdmins([
-      ...admins,
-      {
-        id: Date.now(),
-        name: `${firstName} ${surname}`,
-        initials: `${firstName[0]}${surname[0]}`.toUpperCase(),
-        email,
-        status: "Active",
-        lastSignIn: "Never",
-      },
-    ]);
+  const addAdmin = async () => {
+    await createUser({ name: firstName, surname, email, role: "System Admin" });
+    setShowAdd(false);
     setFirstName("");
     setSurname("");
     setEmail("");
-    setShowAdd(false);
   };
 
   return (
@@ -172,14 +176,30 @@ export default function PlatformUsers() {
                             </AlertDialogHeader>
                             <AlertDialogFooter>
                               <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction>
+                              <AlertDialogAction
+                                onClick={() =>
+                                  updateUser(admin.id, {
+                                    password: "Temp1234!",
+                                  })
+                                }
+                              >
                                 Send reset link
                               </AlertDialogAction>
                             </AlertDialogFooter>
                           </AlertDialogContent>
                         </AlertDialog>
-                        <Button variant="outline" size="sm">
-                          Deactivate
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            updateUser(admin.id, {
+                              active: admin.status === "active" ? false : true,
+                            })
+                          }
+                        >
+                          {admin.status === "active"
+                            ? "Deactivate"
+                            : "Activate"}
                         </Button>
                       </div>
                     </TableCell>
