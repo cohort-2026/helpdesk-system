@@ -226,3 +226,32 @@ export const deactivateUser = async (req: Request, res: Response, next: NextFunc
         next(error);
     }
 };
+
+// Lets Department Leads (and System Admins) see people who can be added to a department:
+// active Agents/Employees who have no department yet.
+export const fetchAvailableUsers = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const authUser = (req as any).user;
+        if (!authUser) {
+            return res.status(401).json({ message: "Not authenticated" });
+        }
+
+        if (authUser.role !== "Department Lead" && authUser.role !== "System Admin") {
+            return res.status(403).json({ message: "You do not have permission to view available users." });
+        }
+
+        const users = await userServices.getAllUsers(["Agent", "Employee"]);
+
+        const available = users
+            .filter(
+                (u) =>
+                    u.active !== false &&
+                    (u.department_id === null || u.department_id === undefined)
+            )
+            .map(({ password: _, ...u }) => u);
+
+        res.status(200).json({ users: available });
+    } catch (error) {
+        next(error);
+    }
+};

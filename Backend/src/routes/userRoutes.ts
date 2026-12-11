@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { createUser, fetchUser, updateUser, deleteUser, deactivateUser } from "../controllers/usersController";
+import { createUser, fetchUser, updateUser, deleteUser, deactivateUser, fetchAvailableUsers } from "../controllers/usersController";
 import { requireAuth } from "../middleware/authMiddlware";
 
 const router = Router();
@@ -9,7 +9,8 @@ router.post("/create", requireAuth, createUser);
 
 // Read
 router.get("/", requireAuth, fetchUser);
-router.get("/getUser", requireAuth, fetchUser); // legacy/compatibility endpoint
+router.get("/getUser", requireAuth, fetchUser);
+router.get("/available", requireAuth, fetchAvailableUsers); // must stay above /:id
 router.get("/:id", requireAuth, fetchUser);
 
 // Update

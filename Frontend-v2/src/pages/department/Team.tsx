@@ -1,10 +1,12 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router";
-import { Zap } from "lucide-react";
+import { Plus, Zap } from "lucide-react";
+import axios from "axios";
 
 import { Avatar, AvatarFallback } from "#components/ui/avatar";
 import { Button } from "#components/ui/button";
 import { Card, CardContent } from "#components/ui/card";
+import { Dialog, DialogContent } from "#components/ui/dialog";
 import {
   Table,
   TableBody,
@@ -13,7 +15,10 @@ import {
   TableHeader,
   TableRow,
 } from "#components/ui/table";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "#context/AuthContext";
+import type { User } from "#context/UsersContext";
+import { useDepartments, type Department } from "#hooks/useDepartments";
+import ManageMembersModal from "../../components/ManageMembersModal";
 import { fetchDepartmentStats } from "../../services/ticketService";
 import type { DepartmentLeadStats } from "#types/ticket.types";
 
@@ -61,6 +66,18 @@ export default function TeamWorkload() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const { addMembers, removeMember } = useDepartments();
+
+  const [manageOpen, setManageOpen] = useState(false);
+  const [successMessage, setSuccessMessage] = useState("");
+
+  // People who can be added (loaded from the /available route)
+  const [availableUsers, setAvailableUsers] = useState<User[]>([]);
+  const [availableError, setAvailableError] = useState<string | null>(null);
+
+  // People you just added (so they show in Assigned Members straight away)
+  const [addedUsers, setAddedUsers] = useState<User[]>([]);
+
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
@@ -71,6 +88,21 @@ export default function TeamWorkload() {
       setError(err instanceof Error ? err.message : "Failed to load team workload.");
     } finally {
       setLoading(false);
+    }
+  }, []);
+
+  const loadAvailableUsers = useCallback(async () => {
+    try {
+      setAvailableError(null);
+      const res = await axios.get(
+        `${import.meta.env.VITE_API_URL}/api/users/available`,
+        { withCredentials: true },
+      );
+      setAvailableUsers(res.data?.users ?? []);
+    } catch (err: any) {
+      setAvailableError(
+        err.response?.data?.message || "Could not load available users.",
+      );
     }
   }, []);
 
@@ -142,6 +174,72 @@ export default function TeamWorkload() {
     },
   ];
 
+  /* ---------- Everything the pop-up needs ---------- */
+
+  const myDepartmentId = Number(user?.department_id ?? 0);
+
+  // The lead's own department, in the shape the pop-up expects
+  const departmentForModal = {
+    department_id: myDepartmentId,
+    department_name: deptName,
+    lead_id: user?.user_id ?? user?.id,
+  } as unknown as Department;
+
+  // 1) CURRENT MEMBERS: the people in your table...
+  const tableMembers: User[] = withLoad.map((a) => ({
+    user_id: String(a.user_id),
+    id: String(a.user_id),
+    name: a.name,
+    surname: a.surname ?? "",
+    email: (a as unknown as { email?: string }).email ?? "",
+    role: a.role,
+    active: a.active,
+    department_id: myDepartmentId,
+  }));
+
+  // ...plus people you just added who are not in the table data
+  const tableIds = new Set(tableMembers.map((m) => String(m.user_id)));
+  const extraMembers: User[] = addedUsers
+    .filter((u) => !tableIds.has(String(u.user_id)))
+    .map((u) => ({ ...u, department_id: myDepartmentId }));
+
+  const membersForModal: User[] = [...tableMembers, ...extraMembers];
+
+  // 2) PEOPLE YOU CAN ADD: they come from the /available route.
+  const memberIds = new Set(membersForModal.map((m) => String(m.user_id)));
+  const addableForModal = availableUsers
+    .filter((u) => !memberIds.has(String(u.user_id)))
+    .map((u) => ({ ...u, department_id: null })); // so they show in the "Add Members" tab
+
+  const allUsersForModal = [...membersForModal, ...addableForModal];
+
+  async function handleAddMembers(
+    departmentId: string | number,
+    userIds: (string | number)[],
+  ) {
+    const justAdded = availableUsers.filter((u) =>
+      userIds.map(String).includes(String(u.user_id)),
+    );
+    await addMembers(departmentId, userIds);
+    setAddedUsers((prev) => [...prev, ...justAdded]);
+    setSuccessMessage(
+      `${userIds.length} ${userIds.length === 1 ? "member was" : "members were"} added to ${deptName}.`,
+    );
+    await Promise.all([loadData(), loadAvailableUsers()]); // refresh the table and the list
+  }
+
+  async function handleRemoveMember(
+    departmentId: string | number,
+    userId: string | number,
+  ) {
+    await removeMember(departmentId, userId);
+    setAddedUsers((prev) =>
+      prev.filter((u) => String(u.user_id) !== String(userId)),
+    );
+    setSuccessMessage("");
+    await Promise.all([loadData(), loadAvailableUsers()]);
+  }
+
   return (
     <div className="space-y-4 p-6">
       {/* Header */}
@@ -152,7 +250,29 @@ export default function TeamWorkload() {
             {deptName} · {withLoad.length} {withLoad.length === 1 ? "member" : "members"}
           </p>
         </div>
+
+        {/* The Add member button */}
+        <Button
+          type="button"
+          size="sm"
+          className="bg-indigo-600 font-semibold text-white hover:bg-indigo-700"
+          onClick={() => {
+            setSuccessMessage("");
+            void loadAvailableUsers(); // get the latest list of people you can add
+            setManageOpen(true);
+          }}
+        >
+          <Plus className="mr-1 size-4" />
+          Add member
+        </Button>
       </div>
+
+      {/* Green message after members are added */}
+      {successMessage && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+          {successMessage}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
@@ -303,6 +423,24 @@ export default function TeamWorkload() {
         Only members of {deptName} are listed. Admins and other departments
         never appear here.
       </p>
+
+      {/* The pop-up for adding/removing members */}
+      <Dialog open={manageOpen} onOpenChange={setManageOpen}>
+        <DialogContent className="sm:max-w-lg">
+          {availableError && (
+            <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+              The list of people you can add could not load: {availableError}
+            </div>
+          )}
+          <ManageMembersModal
+            department={departmentForModal}
+            allUsers={allUsersForModal}
+            onAddMembers={handleAddMembers}
+            onRemoveMember={handleRemoveMember}
+            onClose={() => setManageOpen(false)}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
